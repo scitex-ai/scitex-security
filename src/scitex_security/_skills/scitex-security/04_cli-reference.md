@@ -19,6 +19,9 @@ scitex-security --help
 | `scitex-security list-python-apis` | List public Python API surface |
 | `scitex-security skills list` | List bundled agent skill files |
 | `scitex-security skills install` | Install skills into `~/.scitex/dev/skills/` |
+| `scitex-security credentials encrypt -t NAME.gpg` | Encrypt stdin (or `-f FILE`, or hidden prompt) into the store; `-y` to overwrite |
+| `scitex-security credentials decrypt -t NAME.gpg` | Print exact stored bytes to stdout |
+| `scitex-security credentials list [--json]` | List store targets |
 
 ### Universal flags
 

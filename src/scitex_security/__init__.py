@@ -45,6 +45,17 @@ except ImportError:  # pragma: no cover — only on ancient Pythons
     __version__ = "0.0.0+local"
 
 from ._runner import audit
+from .credentials import (
+    MAX_SECRET_BYTES,
+    CredentialsError,
+    decrypt_secret,
+    encrypt_secret,
+    list_targets,
+    load_recipients,
+    resolve_recipients_dir,
+    resolve_store,
+    validate_target,
+)
 from .github import (
     GitHubSecurityError,
     check_github_alerts,
@@ -74,6 +85,15 @@ except Exception:  # pragma: no cover — best-effort migration
 __all__ = [
     "__version__",
     "audit",
+    "MAX_SECRET_BYTES",
+    "CredentialsError",
+    "decrypt_secret",
+    "encrypt_secret",
+    "list_targets",
+    "load_recipients",
+    "resolve_recipients_dir",
+    "resolve_store",
+    "validate_target",
     "GitHubSecurityError",
     "check_github_alerts",
     "format_alerts_report",

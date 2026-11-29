@@ -7,6 +7,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Local GPG password store (`credentials.py` + `credentials` CLI group +
+  `05_credentials.md` skill leaf): `encrypt` (stdin, `-f FILE`, or hidden
+  prompt; `-y` to overwrite), `decrypt` (exact bytes to stdout),
+  `list`. Canonical home of the logic previously carried as
+  `encrypt.sh` / `decrypt.sh`. Secrets never appear in argv or logs;
+  fail-closed on empty/oversize input, traversal, zero recipients, and
+  failed round-trips. No MCP tool by design (read-secret is a local-only
+  operation).
+
 ## [0.2.0] — 2026-06-07 (UNIFIED SURVIVOR per ADR-0002)
 
 This release is the **unified** scitex-security: the GitHub-alerts

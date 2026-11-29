@@ -37,7 +37,8 @@ pip install scitex-security
 src/scitex_security/
 ├── __init__.py     # public re-exports
 ├── github.py       # GitHub alert collection (Dependabot / secret / code scanning)
-├── cli.py          # `scitex-security check` / `show-latest`
+├── cli.py          # `scitex-security check` / `show-latest` / `credentials ...`
+├── credentials.py  # local GPG password store: encrypt / decrypt / list
 ├── __main__.py     # python -m scitex_security
 └── _skills.py      # bundled agent skills
 
@@ -88,6 +89,8 @@ save_alerts_to_file(alerts, output_dir=".scitex/security/runtime")
 ```bash
 scitex-security check ywatanabe1989/myrepo
 scitex-security show-latest --security-dir ~/.scitex/security/runtime
+printf '%s' 'SECRET' | scitex-security credentials encrypt -t name.gpg
+scitex-security credentials decrypt -t name.gpg
 ```
 
 </details>

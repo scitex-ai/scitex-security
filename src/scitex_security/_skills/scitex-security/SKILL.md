@@ -1,9 +1,9 @@
 ---
 name: scitex-security
 description: |
-  [WHAT] GitHub security-alert utilities — Dependabot, secret scanning, code scanning.
-  [WHEN] Checking for open security alerts on GitHub repos from a script or automation.
-  [HOW] `from scitex_security import check_github_alerts` or `scitex-security --help`.
+  [WHAT] GitHub security-alert utilities plus the local GPG password store — Dependabot, secret scanning, code scanning, and credentials encrypt/decrypt/list.
+  [WHEN] Checking for open security alerts on GitHub repos, or storing/reading local secrets, from a script or automation.
+  [HOW] `from scitex_security import check_github_alerts, encrypt_secret, decrypt_secret` or `scitex-security --help`.
 primary_interface: python
 interfaces:
   python: 2
@@ -34,6 +34,7 @@ signatures.
 - [02_quick-start.md](02_quick-start.md) — 30-second tour
 - [03_python-api.md](03_python-api.md) — Python API surface
 - [04_cli-reference.md](04_cli-reference.md) — CLI subcommands
+- [05_credentials.md](05_credentials.md) — local password store: correct encrypt/decrypt use
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables

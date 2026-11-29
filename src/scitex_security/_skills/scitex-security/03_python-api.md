@@ -59,3 +59,29 @@ print(report)
 ## GitHubSecurityError
 
 Raised when the `gh` CLI is unavailable or returns an error.
+
+## encrypt_secret(data, target, *, store=None, recipients=None, overwrite=False) -> dict
+
+Encrypt bytes into the store. Returns `{"target", "recipients", "round_trip"}`.
+
+```python
+from scitex_security import encrypt_secret
+
+encrypt_secret(b"secret-bytes", "name.gpg")
+# {"target": "name.gpg", "recipients": 8, "round_trip": "round-trip verified"}
+```
+
+## decrypt_secret(target, *, store=None) -> bytes
+
+Return the exact stored bytes — nothing added, nothing trimmed.
+
+```python
+from scitex_security import decrypt_secret
+
+decrypt_secret("name.gpg")  # b"secret-bytes"
+```
+
+## CredentialsError
+
+Raised for empty/oversize input, bad targets, missing recipients, and
+failed round-trips. Messages never contain secrets.

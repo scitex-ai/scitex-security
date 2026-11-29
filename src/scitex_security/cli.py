@@ -406,6 +406,165 @@ def mcp_list_tools(ctx: click.Context, as_json: bool) -> None:
     click.secho("scitex-security MCP: 0 tools (no MCP server)", fg="cyan", bold=True)
 
 
+# -- Credentials -------------------------------------------------------------
+# Local password-store (GPG) operations. Canonical home of the logic
+# previously carried as encrypt.sh / decrypt.sh.
+#
+# Correct use:
+#   printf '%s' 'SECRET' | scitex-security credentials encrypt -t name.gpg
+#   scitex-security credentials encrypt -t name.gpg -f secret.txt
+#   scitex-security credentials encrypt -t name.gpg        # hidden prompt
+#   scitex-security credentials decrypt -t name.gpg        # exact bytes to stdout
+#   scitex-security credentials list
+#
+# There is never a --password/--secret flag: argv is visible via `ps` and
+# lands in shell history. Decrypt has no --json: its stdout IS the secret.
+
+
+@main.group(invoke_without_command=True)
+@click.pass_context
+def credentials(ctx: click.Context) -> None:
+    """Local password-store (GPG) operations: encrypt, decrypt, list."""
+    if ctx.invoked_subcommand is None:
+        click.echo(ctx.get_help())
+
+
+@credentials.command("encrypt")
+@click.option("-t", "--target", required=True, help="Bare filename, e.g. name.gpg.")
+@click.option(
+    "-f",
+    "--file",
+    "file_path",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Read the secret from FILE instead of stdin.",
+)
+@click.option("--store", default=None, help="Store dir (default: $PW_DIR or ~/.pw).")
+@click.option(
+    "--recipients",
+    default=None,
+    help="Recipient-keys dir (default: $SCITEX_RECIPIENTS_DIR or ~/.scitex/security/recipients).",
+)
+@click.option(
+    "-y",
+    "--yes",
+    is_flag=True,
+    help="Allow replacing an existing target.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON instead of text.")
+@click.pass_context
+def credentials_encrypt_cmd(
+    ctx: click.Context,
+    target: str,
+    file_path: "str | None",
+    store: "str | None",
+    recipients: "str | None",
+    yes: bool,
+    as_json: bool,
+) -> None:
+    """Encrypt a secret into the store.
+
+    \b
+    Example:
+      $ printf '%s' 'SECRET' | scitex-security credentials encrypt -t name.gpg
+      $ scitex-security credentials encrypt -t name.gpg -f secret.txt
+      $ scitex-security credentials encrypt -t name.gpg -y < update.txt
+    """
+    from .credentials import CredentialsError, encrypt_secret
+
+    as_json = as_json or bool(ctx.obj.get("as_json"))
+    try:
+        if file_path:
+            with open(file_path, "rb") as handle:
+                data = handle.read()
+        else:
+            import sys as _sys
+
+            if _sys.stdin.isatty():
+                import getpass as _getpass
+
+                data = _getpass.getpass(f"secret for {target} (input hidden): ").encode()
+            else:
+                data = _sys.stdin.buffer.read()
+        result = encrypt_secret(
+            data, target, store=store, recipients=recipients, overwrite=yes
+        )
+    except CredentialsError as e:
+        if as_json:
+            click.echo(_json.dumps({"error": str(e)}, indent=2), err=True)
+        else:
+            click.echo(f"ERROR: {e}", err=True)
+        ctx.exit(2)
+        return
+    if as_json:
+        click.echo(_json.dumps(result, indent=2))
+    else:
+        click.echo(
+            f"stored {target} "
+            f"({result['recipients']} recipient(s), {result['round_trip']})"
+        )
+
+
+@credentials.command("decrypt")
+@click.option("-t", "--target", required=True, help="Bare filename, e.g. name.gpg.")
+@click.option("--store", default=None, help="Store dir (default: $PW_DIR or ~/.pw).")
+@click.pass_context
+def credentials_decrypt_cmd(
+    ctx: click.Context, target: str, store: "str | None"
+) -> None:
+    """Print the exact stored bytes for TARGET to stdout (nothing else).
+
+    \b
+    Example:
+      $ scitex-security credentials decrypt -t name.gpg
+      $ PW=$(scitex-security credentials decrypt -t name.gpg)
+    """
+    import sys as _sys
+
+    from .credentials import CredentialsError, decrypt_secret
+
+    if _sys.stdout.isatty():
+        click.echo("warning: stdout is a terminal; the secret will be displayed", err=True)
+    try:
+        _sys.stdout.buffer.write(decrypt_secret(target, store=store))
+    except CredentialsError as e:
+        click.echo(f"ERROR: {e}", err=True)
+        ctx.exit(2)
+
+
+@credentials.command("list")
+@click.option("--store", default=None, help="Store dir (default: $PW_DIR or ~/.pw).")
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON instead of text.")
+@click.pass_context
+def credentials_list_cmd(
+    ctx: click.Context, store: "str | None", as_json: bool
+) -> None:
+    """List store target names.
+
+    \b
+    Example:
+      $ scitex-security credentials list
+      $ scitex-security credentials list --json
+    """
+    from .credentials import CredentialsError, list_targets
+
+    as_json = as_json or bool(ctx.obj.get("as_json"))
+    try:
+        names = list_targets(store=store)
+    except CredentialsError as e:
+        if as_json:
+            click.echo(_json.dumps({"error": str(e)}, indent=2), err=True)
+        else:
+            click.echo(f"ERROR: {e}", err=True)
+        ctx.exit(2)
+        return
+    if as_json:
+        click.echo(_json.dumps({"targets": names}, indent=2))
+    else:
+        for name in names:
+            click.echo(name)
+
+
 # Wire the skills group (audit-cli §1a — packages with _skills/ MUST
 # expose `<cli> skills {list,get,install}`).
 from ._skills import skills_group as _skills_group
