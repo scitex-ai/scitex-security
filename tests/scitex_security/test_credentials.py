@@ -73,8 +73,12 @@ def keyring(tmp_path_factory):
 
 
 @pytest.fixture()
-def store_env(tmp_path, monkeypatch, keyring):
-    """Isolated store + recipients dir + GNUPGHOME for one test."""
+def store_env(tmp_path, keyring):
+    """Isolated store + recipients dir + GNUPGHOME for one test.
+
+    PA-306 §3 no-mocks: hand-rolled env save/restore (no monkeypatch).
+    """
+    # Arrange
     env, fingerprint = keyring
     store = tmp_path / "pw"
     recipients = tmp_path / "recipients" / "testhost"
@@ -87,10 +91,21 @@ def store_env(tmp_path, monkeypatch, keyring):
         check=True,
     )
     (recipients / "public.asc").write_bytes(export.stdout)
-    monkeypatch.setenv("GNUPGHOME", env["GNUPGHOME"])
-    monkeypatch.setenv("PW_DIR", str(store))
-    monkeypatch.setenv("SCITEX_RECIPIENTS_DIR", str(recipients.parent))
-    return store
+    saved = {
+        name: os.environ.get(name)
+        for name in ("GNUPGHOME", "PW_DIR", "SCITEX_RECIPIENTS_DIR")
+    }
+    os.environ["GNUPGHOME"] = env["GNUPGHOME"]
+    os.environ["PW_DIR"] = str(store)
+    os.environ["SCITEX_RECIPIENTS_DIR"] = str(recipients.parent)
+    try:
+        yield store
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def _mode(path):
