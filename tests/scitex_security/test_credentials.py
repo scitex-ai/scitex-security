@@ -14,6 +14,7 @@ import subprocess
 import pytest
 from click.testing import CliRunner
 
+from scitex_security import credentials
 from scitex_security.cli import main
 from scitex_security.credentials import (
     CredentialsError,
@@ -93,10 +94,10 @@ def store_env(tmp_path, keyring):
     (recipients / "public.asc").write_bytes(export.stdout)
     saved = {
         name: os.environ.get(name)
-        for name in ("GNUPGHOME", "PW_DIR", "SCITEX_RECIPIENTS_DIR")
+        for name in ("GNUPGHOME", "SCITEX_SECURITY_CREDENTIALS_DIR", "SCITEX_RECIPIENTS_DIR")
     }
     os.environ["GNUPGHOME"] = env["GNUPGHOME"]
-    os.environ["PW_DIR"] = str(store)
+    os.environ["SCITEX_SECURITY_CREDENTIALS_DIR"] = str(store)
     os.environ["SCITEX_RECIPIENTS_DIR"] = str(recipients.parent)
     try:
         yield store
@@ -209,3 +210,80 @@ class TestCli:
             main, ["credentials", "encrypt", "-t", "c3.gpg", "-p", "nope"]
         )
         assert result.exit_code != 0
+
+
+# --- store resolution (scitex-dev local-state contract) ---------------------
+#
+# Real process environment and cwd, saved and restored by hand (no mocks).
+
+_RESOLUTION_VARS = (
+    "SCITEX_DIR",
+    "SCITEX_SECURITY_CREDENTIALS_DIR",
+    "PW_DIR",
+    "SCITEX_RECIPIENTS_DIR",
+)
+
+
+@pytest.fixture
+def user_root(tmp_path):
+    saved = {name: os.environ.get(name) for name in _RESOLUTION_VARS}
+    cwd = os.getcwd()
+    for name in _RESOLUTION_VARS:
+        os.environ.pop(name, None)
+    root = tmp_path / "user-root"
+    os.environ["SCITEX_DIR"] = str(root)
+    try:
+        yield root
+    finally:
+        os.chdir(cwd)
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def test_store_defaults_to_scitex_dir_security_credentials(user_root):
+    # Act
+    store = credentials.resolve_store()
+    # Assert
+    assert store == user_root / "security" / "credentials"
+    assert store.is_dir()
+
+
+def test_store_is_not_shadowed_by_a_project_checkout(user_root, tmp_path):
+    # Arrange
+    project = tmp_path / "project"
+    (project / ".git").mkdir(parents=True)
+    (project / ".scitex" / "security" / "credentials").mkdir(parents=True)
+    os.chdir(project)
+    # Act
+    store = credentials.resolve_store()
+    # Assert
+    assert store == user_root / "security" / "credentials"
+
+
+def test_explicit_store_env_overrides_default(user_root, tmp_path):
+    # Arrange
+    os.environ["SCITEX_SECURITY_CREDENTIALS_DIR"] = str(tmp_path / "explicit")
+    # Act
+    store = credentials.resolve_store()
+    # Assert
+    assert store == tmp_path / "explicit"
+
+
+def test_legacy_pw_dir_still_works_but_warns(user_root, tmp_path):
+    # Arrange
+    os.environ["PW_DIR"] = str(tmp_path / "legacy")
+    # Act
+    with pytest.warns(DeprecationWarning, match="PW_DIR is deprecated"):
+        store = credentials.resolve_store()
+    # Assert
+    assert store == tmp_path / "legacy"
+
+
+def test_recipients_default_to_scitex_dir_security_recipients(user_root):
+    # Act
+    recipients = credentials.resolve_recipients_dir()
+    # Assert
+    assert recipients == user_root / "security" / "recipients"

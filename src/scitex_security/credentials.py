@@ -18,11 +18,20 @@ contract is unchanged:
 * Fail closed: empty input, oversize input, path traversal, zero
   recipients, and failed round-trips all raise instead of storing.
 
-Operator paths are NOT hard-coded here. The store defaults to
-``$PW_DIR`` or ``~/.pw`` and recipients to ``$SCITEX_RECIPIENTS_DIR`` or
-``~/.scitex/security/recipients`` (layout: ``<host>/fingerprint`` plus
-``<host>/public.asc``). Host-specific fallbacks live in the caller's
-environment, not in this public package.
+Operator paths are NOT hard-coded here. Both locations are DATA stores
+in the scitex-dev local-state contract, so they resolve with
+``scitex_config._ecosystem.local_state.user_path`` (never shadowed by a
+project checkout, relocated by ``$SCITEX_DIR``):
+
+* store: ``$SCITEX_DIR/security/credentials/``; explicit override
+  ``$SCITEX_SECURITY_CREDENTIALS_DIR``. ``$PW_DIR`` is a deprecated alias
+  kept for one minor version and warns when used.
+* recipients: ``$SCITEX_DIR/security/recipients/`` (layout:
+  ``<host>/fingerprint`` plus ``<host>/public.asc``); explicit override
+  ``$SCITEX_RECIPIENTS_DIR``.
+
+Consumers (for example scitex-notification's ``PASSWORD_COMMAND`` port)
+call this package's CLI; they never read its directory.
 
 There is intentionally no MCP tool for these functions: a model-facing
 read-secret endpoint is a secret-exfiltration surface. Local CLI only.
@@ -36,8 +45,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import warnings
 from pathlib import Path
 from typing import Optional
+
+from scitex_config._ecosystem import local_state
 
 MAX_SECRET_BYTES = 8 * 1024 * 1024
 
@@ -60,8 +72,20 @@ def _gpg() -> str:
 
 def resolve_store(store: Optional[str] = None) -> Path:
     """Return the password-store directory, creating it (0700) if needed."""
-    raw = store or os.environ.get("PW_DIR") or str(Path.home() / ".pw")
-    path = Path(raw).expanduser()
+    raw = store or os.environ.get("SCITEX_SECURITY_CREDENTIALS_DIR")
+    if not raw and os.environ.get("PW_DIR"):
+        warnings.warn(
+            "PW_DIR is deprecated; set SCITEX_SECURITY_CREDENTIALS_DIR or use "
+            "the default $SCITEX_DIR/security/credentials/",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        raw = os.environ["PW_DIR"]
+    path = (
+        Path(raw).expanduser()
+        if raw
+        else local_state.user_path("security", "credentials")
+    )
     try:
         path.mkdir(parents=True, exist_ok=True)
         os.chmod(path, 0o700)
@@ -72,12 +96,10 @@ def resolve_store(store: Optional[str] = None) -> Path:
 
 def resolve_recipients_dir(recipients: Optional[str] = None) -> Path:
     """Return the recipient-keys directory (``<host>/{fingerprint,public.asc}``)."""
-    raw = (
-        recipients
-        or os.environ.get("SCITEX_RECIPIENTS_DIR")
-        or str(Path.home() / ".scitex" / "security" / "recipients")
-    )
-    return Path(raw).expanduser()
+    raw = recipients or os.environ.get("SCITEX_RECIPIENTS_DIR")
+    if raw:
+        return Path(raw).expanduser()
+    return local_state.user_path("security", "recipients")
 
 
 def validate_target(target: str, extensions: tuple = (".gpg",)) -> str:

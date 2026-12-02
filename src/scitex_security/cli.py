@@ -439,7 +439,7 @@ def credentials(ctx: click.Context) -> None:
     type=click.Path(exists=True, dir_okay=False),
     help="Read the secret from FILE instead of stdin.",
 )
-@click.option("--store", default=None, help="Store dir (default: $PW_DIR or ~/.pw).")
+@click.option("--store", default=None, help="Store dir (default: $SCITEX_SECURITY_CREDENTIALS_DIR or $SCITEX_DIR/security/credentials).")
 @click.option(
     "--recipients",
     default=None,
@@ -507,7 +507,7 @@ def credentials_encrypt_cmd(
 
 @credentials.command("decrypt")
 @click.option("-t", "--target", required=True, help="Bare filename, e.g. name.gpg.")
-@click.option("--store", default=None, help="Store dir (default: $PW_DIR or ~/.pw).")
+@click.option("--store", default=None, help="Store dir (default: $SCITEX_SECURITY_CREDENTIALS_DIR or $SCITEX_DIR/security/credentials).")
 @click.pass_context
 def credentials_decrypt_cmd(
     ctx: click.Context, target: str, store: "str | None"
@@ -533,7 +533,7 @@ def credentials_decrypt_cmd(
 
 
 @credentials.command("list")
-@click.option("--store", default=None, help="Store dir (default: $PW_DIR or ~/.pw).")
+@click.option("--store", default=None, help="Store dir (default: $SCITEX_SECURITY_CREDENTIALS_DIR or $SCITEX_DIR/security/credentials).")
 @click.option("--json", "as_json", is_flag=True, help="Emit JSON instead of text.")
 @click.pass_context
 def credentials_list_cmd(

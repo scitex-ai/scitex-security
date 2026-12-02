@@ -37,9 +37,20 @@ Rules:
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `PW_DIR` | Store directory | `~/.pw` |
-| `SCITEX_RECIPIENTS_DIR` | Recipient keys (`<host>/{fingerprint,public.asc}`) | `~/.scitex/security/recipients` |
+| `SCITEX_SECURITY_CREDENTIALS_DIR` | Store directory (explicit override) | `$SCITEX_DIR/security/credentials` |
+| `PW_DIR` | Deprecated alias of the above; warns | — |
+| `SCITEX_RECIPIENTS_DIR` | Recipient keys (`<host>/{fingerprint,public.asc}`) | `$SCITEX_DIR/security/recipients` |
 | `PW_GPG` | gpg binary path | first `gpg` on `PATH` |
+
+## Supplying credentials to other packages
+
+Other packages never read `~/.scitex/security/`. They expose a plugin
+port and the deployment fills it with this CLI. For a scitex-notification
+email profile:
+
+```bash
+export SCITEX_NOTIFICATION_PROFILE_OPS_PASSWORD_COMMAND='scitex-security credentials decrypt -t smtp-ops.gpg'
+```
 
 ## Python API
 
