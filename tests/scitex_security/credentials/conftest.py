@@ -39,9 +39,9 @@ def new_key(home: Path, uid: str) -> str:
     return fpr
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def keys(tmp_path_factory):
-    """Read-only key material shared by tests (never mutated after creation)."""
+    """Throwaway issuer, host and other keys in a fresh temporary homedir per test."""
     base = tmp_path_factory.mktemp("gpg")
     issuer = new_key(base / "issuer", "Dummy Issuer <issuer@example.org>")
     host = new_key(base / "host", "Dummy Host <host@example.org>")
