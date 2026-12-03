@@ -92,7 +92,7 @@ else
   sudo -n true 2>/dev/null || { echo "$H FAIL no passwordless sudo"; exit 1; }
 __TIDY__
 fi
-/usr/bin/python3 -I "$VERIFIER" "$REF" "$PW/$REF" >/dev/null 2>&1; r=$?
+__PY__ -I "$VERIFIER" "$REF" "$PW/$REF" >/dev/null 2>&1; r=$?
 n=$(ls "$T"/*.prev-* 2>/dev/null | wc -l)
 [ $r -eq 0 ] && echo "$H RESULT PASS reference_rc=0 legacy_left=$n" || { echo "$H FAIL reference_rc=$r"; exit 1; }
 """
@@ -190,6 +190,7 @@ def render_tidy(cfg: RotateSettings, reference: str, dry_run: bool = True) -> st
         "__VERIFIER__": shell_path(cfg.verifier),
         "__PW__": shell_path(cfg.payload_dir),
         "__REF__": shlex.quote(reference),
+        "__PY__": shell_path(cfg.python),
         "__DRY__": "1" if dry_run else "0",
     }.items():
         out = out.replace(key, value)

@@ -1,6 +1,7 @@
 """Tests for the generated per-host installer (rendering only; nothing is installed)."""
 
 import subprocess
+import sys
 
 import pytest
 
@@ -136,6 +137,7 @@ def _cfg_h(tmp_path):
             "payload_dir": str(store),
             "verifier": str(verifier),
             "reference_payload": "ref@example.org.gpg",
+            "python": sys.executable,
         }
     )
 

@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (0.4.3)
+
+- `tidy-history` runs the verifier with the configured `python` (default `/usr/bin/python3`), not a hardcoded path; 0.4.2 was tagged but not published (its release container has no `/usr/bin/python3`).
+
 ### Changed (0.4.2)
 
 - Installer: the previous manifest and signature are kept under `<trust_dir>/history/<previous generation>/` (root-owned, 0755), not `/var/backups`; legacy `*.prev-<tag>` files are moved to `history/legacy-<tag>/` on every install.
