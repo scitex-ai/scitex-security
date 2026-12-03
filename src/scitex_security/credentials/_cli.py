@@ -106,8 +106,10 @@ def status_cmd(names, all_hosts, as_json, config_path) -> None:
 @click.option(
     "--user", default=None, help="Login name (default: PAYLOAD without .gpg)."
 )
+@click.option("--value-stdin", is_flag=True,
+              help="Test the value on stdin instead of the stored one (before putting it).")
 @_CONFIG
-def check_cmd(payload, protocol, user, config_path) -> None:
+def check_cmd(payload, protocol, user, value_stdin, config_path) -> None:
     """Log in with a stored mailbox credential and log out; send nothing.
 
     Prints OK or AUTH-FAIL per protocol, never the value. The value comes
@@ -119,12 +121,34 @@ def check_cmd(payload, protocol, user, config_path) -> None:
     Example:
       $ scitex-security credentials check agent@example.org.gpg
     """
-    from .._rotate._crypto import expand
-    from ._check import AUTH_FAIL, OK, check_imap, check_smtp
+    from ._check import AUTH_FAIL, OK
 
     cfg = _settings(config_path)
     servers = config_section(load_config(config_path), "credentials_check")
     login = user or (payload[:-4] if payload.endswith(".gpg") else payload)
+    if value_stdin:
+        from ._mutate import read_value_stdin
+
+        try:
+            value = read_value_stdin(click.get_binary_stream("stdin"))
+        except _common.Abort as exc:
+            raise click.ClickException(str(exc)) from None
+    else:
+        value = _verified_value(cfg, payload)
+    results = []
+    _run_checks(results, servers, protocol, login, value)
+    value = None
+    for r in results:
+        click.echo(r.line())
+    if any(r.result == AUTH_FAIL for r in results):
+        raise SystemExit(1)
+    if any(r.result != OK for r in results):
+        raise SystemExit(2)
+
+
+def _verified_value(cfg, payload):
+    from .._rotate._crypto import expand
+
     proc = subprocess.run(
         [
             cfg.python,
@@ -146,7 +170,12 @@ def check_cmd(payload, protocol, user, config_path) -> None:
         click.echo(f"{payload}: VERIFY-FAIL (value is not UTF-8)")
         raise SystemExit(2) from None
     del proc
-    results = []
+    return value
+
+
+def _run_checks(results, servers, protocol, login, value):
+    from ._check import check_imap, check_smtp
+
     if protocol in ("imap", "both"):
         host = servers.get("imap_host")
         if not host:
@@ -161,13 +190,59 @@ def check_cmd(payload, protocol, user, config_path) -> None:
         results.append(
             check_smtp(str(host), int(servers.get("smtp_port", 587)), login, value)
         )
-    value = None
-    for r in results:
-        click.echo(r.line())
-    if any(r.result == AUTH_FAIL for r in results):
-        raise SystemExit(1)
-    if any(r.result != OK for r in results):
-        raise SystemExit(2)
+
+
+@credentials_group.command("put")
+@click.argument("payload")
+@click.option("--value-stdin", is_flag=True, required=True,
+              help="Required: read the new value from stdin (never argv).")
+@click.option("--dry-run", is_flag=True, help="Encrypt and check; sign nothing.")
+@click.option("--yes", is_flag=True, help="Skip the typed 'install' (logged).")
+@_CONFIG
+def put_cmd(payload, value_stdin, dry_run, yes, config_path) -> None:
+    """Encrypt a new value for PAYLOAD (from stdin) to the fleet and approve it fleet-wide.
+
+    \b
+    Example:
+      $ ... | scitex-security credentials put owner@example.org.gpg --value-stdin --dry-run
+    """
+    from ._mutate import put_value, read_value_stdin
+
+    cfg = _settings(config_path)
+    _common.CHANNEL = _PlainChannel()
+    try:
+        value = read_value_stdin(click.get_binary_stream("stdin"))
+        status = put_value(cfg, payload, value, dry_run=dry_run, yes=yes, confirm=_prompt)
+    except _common.Abort as exc:
+        click.echo(f"ABORT: {exc}", err=True)
+        raise SystemExit(2) from None
+    finally:
+        value = None
+    raise SystemExit(status)
+
+
+@credentials_group.command("remove")
+@click.argument("payloads", nargs=-1, required=True)
+@click.option("--dry-run", is_flag=True, help="Build the manifest; sign nothing.")
+@click.option("--yes", is_flag=True, help="Skip the typed 'install' (logged).")
+@_CONFIG
+def remove_cmd(payloads, dry_run, yes, config_path) -> None:
+    """Remove PAYLOADS from the signed manifest on every host (provider accounts untouched).
+
+    \b
+    Example:
+      $ scitex-security credentials remove old@example.org.gpg --dry-run
+    """
+    from ._mutate import remove_payloads
+
+    cfg = _settings(config_path)
+    _common.CHANNEL = _PlainChannel()
+    try:
+        status = remove_payloads(cfg, payloads, dry_run=dry_run, yes=yes, confirm=_prompt)
+    except _common.Abort as exc:
+        click.echo(f"ABORT: {exc}", err=True)
+        raise SystemExit(2) from None
+    raise SystemExit(status)
 
 
 @credentials_group.command("approve")

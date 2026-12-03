@@ -16,8 +16,10 @@ ciphertext. These commands audit that store and change it safely.
 | Command | What it does | Changes anything? |
 |---|---|---|
 | `credentials status [NAMES] [--hosts] [--json]` | store copy vs installed manifest vs committed copy, by hash | no |
-| `credentials check PAYLOAD [--protocol imap\|smtp\|both]` | log in and out with the stored value: `OK` / `AUTH-FAIL` | no (nothing sent) |
+| `credentials check PAYLOAD [--protocol imap\|smtp\|both] [--value-stdin]` | log in and out with the stored value: `OK` / `AUTH-FAIL` | no (nothing sent) |
 | `credentials approve PAYLOAD --ciphertext F --sha256 H [--dry-run] [--yes]` | approve an already-encrypted value fleet-wide | trust manifest on every host |
+| `credentials put PAYLOAD --value-stdin [--dry-run] [--yes]` | encrypt a new value from stdin to the fleet and approve it | trust manifest on every host |
+| `credentials remove PAYLOAD... [--dry-run] [--yes]` | drop entries from the signed manifest (provider accounts untouched) | trust manifest on every host |
 | `credentials rotate PAYLOAD VARS [--dry-run]` | type a new value for a shell payload (`rotate-credential`) | payload + manifest + dotfiles PR |
 | `credentials tidy-history [--dry-run]` | move legacy `*.prev-*` trust backups into `history/legacy-<tag>/` on every host, then re-verify | trust dir layout only |
 | `credentials migrate-layout --dry-run` | plan the move to `$SCITEX_SECURITY_HOME/{store,runtime}` | no |

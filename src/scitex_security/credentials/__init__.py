@@ -44,6 +44,7 @@ from ._layout import (
     trust_link,
     trust_link_state,
 )
+from ._mutate import manifest_without, put_value, read_value_stdin, remove_payloads
 from ._status import StatusRow, local_status, parse_probe, remote_probe, rows_from
 
 __all__ = [
@@ -62,6 +63,10 @@ __all__ = [
     "log_decision",
     "manifest_delta_is_replace",
     "manifest_replace_hash",
+    "manifest_without",
+    "put_value",
+    "read_value_stdin",
+    "remove_payloads",
     "migration_plan",
     "parse_probe",
     "remote_probe",
