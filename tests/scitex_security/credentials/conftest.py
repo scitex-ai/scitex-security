@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
 import socketserver
 import subprocess
 import threading
@@ -41,7 +42,13 @@ def new_key(home: Path, uid: str) -> str:
 
 @pytest.fixture
 def keys(tmp_path_factory):
-    """Throwaway issuer, host and other keys in a fresh temporary homedir per test."""
+    """Throwaway issuer, host and other keys in a fresh temporary homedir per test.
+
+    Skipped, with that reason, where no gpg binary exists (e.g. a minimal
+    release container); the PR test matrix has gpg and runs them.
+    """
+    if shutil.which("gpg") is None:
+        pytest.skip("gpg is not installed in this environment")
     base = tmp_path_factory.mktemp("gpg")
     issuer = new_key(base / "issuer", "Dummy Issuer <issuer@example.org>")
     host = new_key(base / "host", "Dummy Host <host@example.org>")

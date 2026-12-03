@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- 0.4.1: credentials tests that need real GPG keys skip, with that reason, where no `gpg` binary exists (the release container); the PR matrix still runs them. 0.4.0 was tagged but never published.
+
 ### Added
 
 - **`scitex-security credentials`**: audit and rotation of the signed credential store.
