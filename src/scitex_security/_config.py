@@ -44,6 +44,9 @@ def _project_config(cwd: Path) -> Optional[Path]:
 
 
 def _user_config(environ: Mapping[str, str]) -> Path:
+    # One user-side root: $SCITEX_SECURITY_HOME, else $SCITEX_DIR/security, else ~/.scitex/security.
+    if environ.get("SCITEX_SECURITY_HOME"):
+        return Path(environ["SCITEX_SECURITY_HOME"]).expanduser() / CONFIG_FILENAME
     root = environ.get("SCITEX_DIR") or str(Path.home() / ".scitex")
     return Path(root).expanduser() / "security" / CONFIG_FILENAME
 

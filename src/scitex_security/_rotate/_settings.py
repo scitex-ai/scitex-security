@@ -81,6 +81,13 @@ class RotateSettings:
     recipient_fingerprints_glob: str = "src/.gnupg.d/*/fingerprint"
     override_dir: str = "~/.local/share/scitex-credentials/overrides"
     runtime_dir: str = "~/.scitex/security/runtime"
+    #: ``credentials approve``: manifest entry kinds whose hash may be replaced in place.
+    approvable_kinds: List[str] = field(default_factory=lambda: ["email_value"])
+    #: ``credentials approve``: an approved payload every host holds; its recipient
+    #: set is the fleet's, and each host must still verify it after the install.
+    reference_payload: Optional[str] = None
+    #: ``credentials approve``: append-only decision log (names and hashes only).
+    decision_log: str = "~/.scitex/security/runtime/credential-decisions.jsonl"
 
     def to_dict(self) -> Dict[str, Any]:
         """JSON-serialisable form (handed to the isolated worker)."""
@@ -161,6 +168,19 @@ def settings_from_mapping(section: Mapping[str, Any]) -> RotateSettings:
         raise Abort(
             "rotate_credential.expected_recipient_count must be a positive integer"
         )
+    kinds = _str_list(
+        section.get("approvable_kinds", ["email_value"]), "approvable_kinds"
+    )
+    if "shell_config" in kinds:
+        raise Abort(
+            "rotate_credential.approvable_kinds must not include shell_config "
+            "(shell payloads change through rotate, which checks the loaded environment)"
+        )
+    reference = section.get("reference_payload")
+    if reference is not None and not re.fullmatch(
+        r"[A-Za-z0-9@._-]+\.gpg", str(reference)
+    ):
+        raise Abort("rotate_credential.reference_payload must be a payload file name")
     rest = {
         k: str(v)
         for k, v in section.items()
@@ -172,6 +192,8 @@ def settings_from_mapping(section: Mapping[str, Any]) -> RotateSettings:
             "github",
             "skipped_hosts",
             "expected_recipient_count",
+            "approvable_kinds",
+            "reference_payload",
         }
     }
     return RotateSettings(
@@ -183,6 +205,8 @@ def settings_from_mapping(section: Mapping[str, Any]) -> RotateSettings:
             str(k): str(v) for k, v in (section.get("skipped_hosts") or {}).items()
         },
         expected_recipient_count=count,
+        approvable_kinds=kinds,
+        reference_payload=None if reference is None else str(reference),
         **rest,
     )
 

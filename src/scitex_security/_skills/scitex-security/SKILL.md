@@ -37,6 +37,7 @@ signatures.
 - [05_domain-watch.md](05_domain-watch.md) — look-alike domain watch (typos, homoglyphs, TLD swaps; DNS/MX, CT, RDAP; alerts)
 - [06_secret-redaction.md](06_secret-redaction.md) — `redact`: gitleaks + exact credential env values; Claude Code PostToolUse hook mode
 - [07_credential-rotation.md](07_credential-rotation.md) — operator-run `rotate-credential` for signed encrypted payloads
+- [08_credentials.md](08_credentials.md) — `credentials status/check` (audit) and `approve/rotate` (rotation); `migrate-layout`
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables
