@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -263,6 +262,32 @@ def rotate_cmd(ctx, payload, variables, dry_run, kind, config_path) -> None:
         kind=kind,
         config_path=config_path,
     )
+
+
+@credentials_group.command("tidy-history")
+@click.option("--dry-run", is_flag=True, help="List what would move; change nothing.")
+@_CONFIG
+def tidy_history_cmd(dry_run, config_path) -> None:
+    """Move legacy <file>.prev-<tag> trust backups into history/legacy-<tag>/ on every host.
+
+    Afterwards each host must still verify the reference payload with the
+    installed manifest; the manifest itself is not touched.
+
+    \b
+    Example:
+      $ scitex-security credentials tidy-history --dry-run
+    """
+    from .._rotate._install import tidy_all
+
+    cfg = _settings(config_path)
+    if not cfg.reference_payload:
+        raise click.ClickException("rotate_credential.reference_payload is required")
+    _common.CHANNEL = _PlainChannel()
+    results = tidy_all(cfg, cfg.reference_payload, dry_run=dry_run)
+    for host, result in results.items():
+        click.echo(f"{host}: {result}")
+    if any(r == "FAIL" for r in results.values()):
+        raise SystemExit(1)
 
 
 @credentials_group.command("migrate-layout")

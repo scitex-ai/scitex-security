@@ -38,15 +38,18 @@ if [ "$cur" = "$EXP_M" ]; then echo "$H already installed"; else
   vs=$("$GPGV" --keyring "$T/issuer.gpg" --status-fd 1 "$D/manifest.json.sig" "$D/manifest.json" 2>/dev/null | awk '$2=="VALIDSIG"{print $NF}')
   [ "$vs" = "$FPR" ] || fail "gpgv VALIDSIG primary=$vs"
   /usr/bin/python3 -I -c "$DELTA" "$T/manifest.json" "$D/manifest.json" "$MODE" "$NEW" || fail "manifest delta is not the expected single change ($MODE) vs installed"
-  B=/var/backups/scitex-secrets-$(date -u +%Y%m%dT%H%M%SZ)
+  OLDGEN=$(/usr/bin/python3 -I -c 'import json,re,sys;g=str(json.load(open(sys.argv[1])).get("generation") or "unknown");print(re.sub(r"[^A-Za-z0-9._-]","_",g))' "$T/manifest.json")
+  B="$T/history/$OLDGEN"
+  [ -e "$B" ] && B="$B-$(date -u +%Y%m%dT%H%M%SZ)"
   G=$(id -gn root)
-  sudo -n install -d -m 700 "$B" && sudo -n cp -p "$T/manifest.json" "$T/manifest.json.sig" "$B/" || fail "backup"
+  sudo -n install -d -m 755 "$T/history" && sudo -n install -d -m 755 "$B" && sudo -n cp -p "$T/manifest.json" "$T/manifest.json.sig" "$B/" || fail "backup"
   sudo -n install -o root -g "$G" -m 644 "$D/manifest.json.sig" "$T/manifest.json.sig.new" && \
   sudo -n install -o root -g "$G" -m 644 "$D/manifest.json" "$T/manifest.json.new" && \
   sudo -n mv "$T/manifest.json.new" "$T/manifest.json" && \
   sudo -n mv "$T/manifest.json.sig.new" "$T/manifest.json.sig" || fail "install"
   echo "$H installed (backup $B)"
 fi
+__TIDY__
 /usr/bin/python3 -I "$VERIFIER" "$NEW" "$D/$NEW" >/dev/null 2>&1; r1=$?
 /usr/bin/python3 -I "$VERIFIER" "$REF" "$PW/$REF" >/dev/null 2>&1; r2=$?
 if [ $r2 -ne 0 ] && [ -n "${B:-}" ]; then
@@ -65,6 +68,33 @@ if [ "$MODE" = replace ] && [ "$(sha256sum "$PW/$NEW" 2>/dev/null | cut -d' ' -f
   echo "$H NOTE $NEW in the payload dir is not the approved ciphertext yet; it arrives with the dotfiles PR"
 fi
 echo "$H RESULT PASS new_payload_rc=$r1 existing_payload_rc=$r2 installed_sha=$(sha256sum "$T/manifest.json" | cut -c1-12)"
+"""
+
+#: Moves legacy ``<file>.prev-<tag>`` backups into ``history/legacy-<tag>/<file>``
+#: (root-owned, 0755 dirs; files keep their modes). Needs ``T`` and ``H`` set.
+TIDY = r"""for f in "$T"/*.prev-*; do
+  [ -e "$f" ] || continue
+  b=$(basename "$f"); tag=${b##*.prev-}; orig=${b%.prev-*}
+  sudo -n install -d -m 755 "$T/history" "$T/history/legacy-$tag" && \
+  sudo -n mv "$f" "$T/history/legacy-$tag/$orig" && echo "$H moved $b -> history/legacy-$tag/$orig"
+done"""
+
+#: Stand-alone tidy: move legacy backups, then prove the installed manifest
+#: still verifies the reference payload. Prints status lines only.
+TIDY_SCRIPT = r"""#!/bin/bash
+set -uo pipefail
+set +x
+T=__TRUST__; VERIFIER=__VERIFIER__; PW=__PW__; REF=__REF__; DRY=__DRY__
+H=$(hostname)
+if [ "$DRY" = 1 ]; then
+  for f in "$T"/*.prev-*; do [ -e "$f" ] && echo "$H would move $(basename "$f")"; done
+else
+  sudo -n true 2>/dev/null || { echo "$H FAIL no passwordless sudo"; exit 1; }
+__TIDY__
+fi
+/usr/bin/python3 -I "$VERIFIER" "$REF" "$PW/$REF" >/dev/null 2>&1; r=$?
+n=$(ls "$T"/*.prev-* 2>/dev/null | wc -l)
+[ $r -eq 0 ] && echo "$H RESULT PASS reference_rc=0 legacy_left=$n" || { echo "$H FAIL reference_rc=$r"; exit 1; }
 """
 
 #: Marker lines of the readiness probe.
@@ -146,10 +176,44 @@ def render_installer(
         "__PW__": shell_path(cfg.payload_dir),
         "__OVR__": shell_path(cfg.override_dir),
     }
-    out = INSTALLER
+    out = INSTALLER.replace("__TIDY__", TIDY)
     for key, value in subs.items():
         out = out.replace(key, value)
     return out
+
+
+def render_tidy(cfg: RotateSettings, reference: str, dry_run: bool = True) -> str:
+    """Per-host history tidy script (``credentials tidy-history``)."""
+    out = TIDY_SCRIPT.replace("__TIDY__", TIDY)
+    for key, value in {
+        "__TRUST__": shell_path(cfg.trust_dir),
+        "__VERIFIER__": shell_path(cfg.verifier),
+        "__PW__": shell_path(cfg.payload_dir),
+        "__REF__": shlex.quote(reference),
+        "__DRY__": "1" if dry_run else "0",
+    }.items():
+        out = out.replace(key, value)
+    return out
+
+
+def tidy_all(cfg: RotateSettings, reference: str, dry_run: bool = True) -> Dict[str, str]:
+    """Run the tidy script on every configured host; ``{host: PASS | FAIL | SKIPPED (...)}``."""
+    script = render_tidy(cfg, reference, dry_run)
+    results: Dict[str, str] = {}
+    for host in cfg.hosts:
+        try:
+            proc = _exec(cfg, host, "bash -s", data=script.encode())
+            lines = proc.stdout.decode(errors="replace").strip().splitlines()
+            for line in lines:
+                say(f"== {host}: {line}")
+            ok = proc.returncode == 0 and any("RESULT PASS" in x for x in lines)
+            results[host] = "PASS" if ok else "FAIL"
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            say(f"== {host}: FAIL ({type(exc).__name__})")
+            results[host] = "FAIL"
+    for host, why in cfg.skipped_hosts.items():
+        results[host] = f"SKIPPED ({why})"
+    return results
 
 
 def readiness_probe(cfg: RotateSettings) -> str:

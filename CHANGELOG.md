@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (0.4.2)
+
+- Installer: the previous manifest and signature are kept under `<trust_dir>/history/<previous generation>/` (root-owned, 0755), not `/var/backups`; legacy `*.prev-<tag>` files are moved to `history/legacy-<tag>/` on every install.
+- `credentials tidy-history [--dry-run]`: the same tidy as a stand-alone run on every host, followed by a reference-payload verification.
+
 ### Fixed
 
 - 0.4.1: credentials tests that need real GPG keys skip, with that reason, where no `gpg` binary exists (the release container); the PR matrix still runs them. 0.4.0 was tagged but never published.
