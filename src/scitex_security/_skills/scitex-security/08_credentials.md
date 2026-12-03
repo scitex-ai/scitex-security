@@ -19,6 +19,7 @@ ciphertext. These commands audit that store and change it safely.
 | `credentials check PAYLOAD [--protocol imap\|smtp\|both]` | log in and out with the stored value: `OK` / `AUTH-FAIL` | no (nothing sent) |
 | `credentials approve PAYLOAD --ciphertext F --sha256 H [--dry-run] [--yes]` | approve an already-encrypted value fleet-wide | trust manifest on every host |
 | `credentials rotate PAYLOAD VARS [--dry-run]` | type a new value for a shell payload (`rotate-credential`) | payload + manifest + dotfiles PR |
+| `credentials tidy-history [--dry-run]` | move legacy `*.prev-*` trust backups into `history/legacy-<tag>/` on every host, then re-verify | trust dir layout only |
 | `credentials migrate-layout --dry-run` | plan the move to `$SCITEX_SECURITY_HOME/{store,runtime}` | no |
 
 ## Audit
@@ -54,7 +55,7 @@ reference payload's; a clean decrypt to one line (plaintext discarded);
 the entry's kind is approvable (default `email_value`; never
 `shell_config`); the candidate differs from the installed manifest only in
 that hash plus a new `generation`. Each host re-checks the same rule,
-backs up its manifest, installs, and rolls back if the reference payload
+backs up its manifest into `history/<previous generation>/`, installs, and rolls back if the reference payload
 stops verifying. Decisions (typed `install` or `--yes`) go to a 0600 log
 with names and hashes only. Then commit the ciphertext in a PR.
 

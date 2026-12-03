@@ -72,10 +72,13 @@ def manifest_delta_is_replace(
     if set(pa) != set(pb) or name not in pa:
         return False
     changed = sorted(k for k in pa if pa[k] != pb[k])
-    strip = lambda e: {k: v for k, v in e.items() if k != "ciphertext_sha256"}  # noqa: E731
-    others = lambda d: {
-        k: v for k, v in d.items() if k not in ("payloads", "generation")
-    }  # noqa: E731
+
+    def strip(entry):
+        return {k: v for k, v in entry.items() if k != "ciphertext_sha256"}
+
+    def others(doc):
+        return {k: v for k, v in doc.items() if k not in ("payloads", "generation")}
+
     return (
         changed == [name]
         and strip(pa[name]) == strip(pb[name])
