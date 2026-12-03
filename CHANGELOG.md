@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (0.4.4)
+
+- `credentials check PAYLOAD --value-stdin`: test a value before it is stored (login only; nothing sent).
+- `credentials put PAYLOAD --value-stdin`: encrypt a new value (stdin only) to the reference payload's recipients with an exact round trip, then approve it fleet-wide.
+- `credentials remove PAYLOAD...`: sign and install the manifest without those entries (new generation; installer delta mode `remove`); provider accounts are not touched.
+
 ### Fixed (0.4.3)
 
 - `tidy-history` runs the verifier with the configured `python` (default `/usr/bin/python3`), not a hardcoded path; 0.4.2 was tagged but not published (its release container has no `/usr/bin/python3`).

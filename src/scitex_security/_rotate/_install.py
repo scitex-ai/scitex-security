@@ -50,7 +50,7 @@ if [ "$cur" = "$EXP_M" ]; then echo "$H already installed"; else
   echo "$H installed (backup $B)"
 fi
 __TIDY__
-/usr/bin/python3 -I "$VERIFIER" "$NEW" "$D/$NEW" >/dev/null 2>&1; r1=$?
+if [ "$MODE" = remove ]; then r1=0; else /usr/bin/python3 -I "$VERIFIER" "$NEW" "$D/$NEW" >/dev/null 2>&1; r1=$?; fi
 /usr/bin/python3 -I "$VERIFIER" "$REF" "$PW/$REF" >/dev/null 2>&1; r2=$?
 if [ $r2 -ne 0 ] && [ -n "${B:-}" ]; then
   sudo -n cp -p "$B/manifest.json" "$B/manifest.json.sig" "$T/" && echo "$H ROLLED BACK (reference payload $REF rc=$r2)"
@@ -133,12 +133,20 @@ elif mode == "replace":
           and strip(pa[name]) == strip(pb[name])
           and oa_g == ob_g and oa.get("generation") != ob.get("generation")
           and bool(ob.get("generation")))
+elif mode == "remove":
+    names = set(name.split(","))
+    oa_g = {k: v for k, v in oa.items() if k != "generation"}
+    ob_g = {k: v for k, v in ob.items() if k != "generation"}
+    ok = (not add and rm == names and not ch
+          and all(pa[n].get("kind") != "shell_config" for n in names)
+          and oa_g == ob_g and oa.get("generation") != ob.get("generation")
+          and bool(ob.get("generation")))
 else:
     ok = False
 sys.exit(0 if ok else 1)
 """
 
-MODES = ("add", "replace")
+MODES = ("add", "replace", "remove")
 
 
 def render_installer(
