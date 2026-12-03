@@ -9,6 +9,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **`scitex-security credentials`**: audit and rotation of the signed credential store.
+  - `status [NAMES] [--hosts] [--json]`: store copy vs installed manifest vs
+    committed copy, per host, by hash only.
+  - `check PAYLOAD`: login-only test with the verifier-released value (IMAP
+    `LOGIN`/`LOGOUT`, SMTP `AUTH`/`QUIT`; nothing sent); prints `OK` /
+    `AUTH-FAIL`, never the value.
+  - `approve PAYLOAD --ciphertext F --sha256 H`: approve an already-encrypted
+    value (pinned hash, reference-recipient and clean-decrypt checks; manifest
+    hash replacement plus a new generation; typed `install` or logged `--yes`;
+    signed by the pinned issuer; installed on every host with rollback).
+  - `rotate`: the `rotate-credential` flow under the group.
+  - `migrate-layout --dry-run`: plan for `$SCITEX_SECURITY_HOME/{store,runtime}`.
+  - The per-host installer takes a mode (`add` / `replace`) and a reference
+    payload; both delta rules are shared with the Python checks.
+  - `$SCITEX_SECURITY_HOME` is the user-side root (config chain included).
 - **Secret redaction** (`scitex-security redact SOURCE`, `redact_text`,
   `build_redactor`). Detection is gitleaks (`gitleaks stdin`, maintained
   upstream rules; packaged `_redact/gitleaks.toml` with `[extend]

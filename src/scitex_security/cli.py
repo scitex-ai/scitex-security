@@ -10,6 +10,7 @@ Subcommands follow the verb-noun convention (general/03_interface_02_cli):
     scitex-security show-latest             # Print latest saved report
     scitex-security redact SOURCE           # Mask secrets in a file / stdin / agent hook output
     scitex-security rotate-credential P V   # Operator-run rotation inside a signed payload
+    scitex-security credentials ...         # status / check / approve / rotate / migrate-layout
     scitex-security list-python-apis        # Introspect public Python API
     scitex-security mcp list-tools          # Introspect MCP tool surface (none)
 """
@@ -423,6 +424,10 @@ from ._rotate._cli import rotate_credential_cmd as _rotate_cmd  # noqa: E402
 
 main.add_command(_redact_cmd, name="redact")
 main.add_command(_rotate_cmd, name="rotate-credential")
+
+from .credentials._cli import credentials_group as _credentials_group  # noqa: E402
+
+main.add_command(_credentials_group, name="credentials")
 
 
 # Wire canonical install-shell-completion + print-shell-completion (§1a).
