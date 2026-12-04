@@ -1,7 +1,7 @@
 ---
 description: |
   [TOPIC] Password store (`secret` noun)
-  [DETAILS] `scitex-security secret encrypt|decrypt|list|recipients` and `scitex_security.secret`: a GPG store encrypted to every recipient host, byte-exact decryption, the stdout/stderr/exit contract, store and recipient resolution, `-o FILE` safety, fuzzy "did you mean" hints, verification and `.bak` restore.
+  [DETAILS] `scitex-security secret encrypt|decrypt|list|list-recipients` and `scitex_security.secret`: a GPG store encrypted to every recipient host, byte-exact decryption, the stdout/stderr/exit contract, store and recipient resolution, `-o FILE` safety, fuzzy "did you mean" hints, verification and `.bak` restore.
 tags: [scitex-security-password-store]
 ---
 
@@ -19,7 +19,7 @@ scitex-security secret encrypt -t service.gpg                       # hidden pro
 PW="$(scitex-security secret decrypt -t service.gpg)"               # byte-exact
 scitex-security secret decrypt -t service -o ~/.private/s           # fresh 0600 file
 scitex-security secret list [PATTERN] [-a]                          # listing on stderr
-scitex-security secret recipients                                   # host + fingerprint
+scitex-security secret list-recipients                              # host + fingerprint
 ```
 
 ```python

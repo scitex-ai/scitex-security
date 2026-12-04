@@ -127,7 +127,7 @@ printf '%s' "$X" | scitex-security secret encrypt -t service.gpg   # or -f FILE 
 PW="$(scitex-security secret decrypt -t service.gpg)"
 scitex-security secret decrypt -t service -o ~/.private/service.secret  # fresh 0600 file
 scitex-security secret list [PATTERN] [-a]
-scitex-security secret recipients
+scitex-security secret list-recipients
 ```
 
 Store: `$PW_DIR` (exclusive) or `~/.pw`; recipients:

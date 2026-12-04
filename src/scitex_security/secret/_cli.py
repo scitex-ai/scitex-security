@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # File: src/scitex_security/secret/_cli.py
 
-"""``scitex-security secret {encrypt,decrypt,list,recipients}``.
+"""``scitex-security secret {encrypt,decrypt,list,list-recipients}``.
 
 Thin wrappers over :mod:`scitex_security.secret`. The contract is the one
 the shell tools established: stdout is the payload only (the secret,
@@ -17,7 +17,6 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Optional
 
 import click
 import scitex_logging as _slogging
@@ -262,7 +261,7 @@ def list_cmd(pattern: str, include_noise: bool, as_json: bool) -> None:
 
 
 # ---------------------------------------------------------------- recipients
-@secret_group.command("recipients")
+@secret_group.command("list-recipients")
 @click.option(
     "--json", "as_json", is_flag=True, help="Emit the recipient list as JSON."
 )
@@ -271,7 +270,7 @@ def recipients_cmd(as_json: bool) -> None:
 
     \b
     Example:
-      $ scitex-security secret recipients
+      $ scitex-security secret list-recipients
     """
     from ._gpg import recipients
 
@@ -289,6 +288,19 @@ def recipients_cmd(as_json: bool) -> None:
         return
     for r in recips:
         _STDOUT.emit(f"{r.host:<22} {r.fingerprint}")
+
+
+# The name first requested for this verb; kept as a hidden alias so either
+# spelling works (the visible, audited name is the verb-noun list-recipients).
+secret_group.add_command(
+    click.Command(
+        "recipients",
+        callback=recipients_cmd.callback,
+        params=list(recipients_cmd.params),
+        help=recipients_cmd.help,
+        hidden=True,
+    )
+)
 
 
 __all__ = ["secret_group"]

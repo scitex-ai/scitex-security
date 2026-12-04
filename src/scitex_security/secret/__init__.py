@@ -20,7 +20,7 @@ CLI
     ``scitex-security secret encrypt -t NAME.gpg [-f FILE] [--allow-loose-perms]``
     ``scitex-security secret decrypt -t TARGET [-y] [-a] [-o FILE | --force-tty]``
     ``scitex-security secret list [PATTERN] [-a]``
-    ``scitex-security secret recipients``
+    ``scitex-security secret list-recipients``
 
 stdout is the payload only; every diagnostic goes to stderr; failures exit
 non-zero. No secret is ever passed on a command line, to gpg or otherwise.

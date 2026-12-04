@@ -9,7 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added (0.5.0)
 
-- `secret` noun and `scitex_security.secret`: the GPG password store moved in from the `encrypt.sh` / `decrypt.sh` shell tools, which become thin wrappers. `secret encrypt -t NAME.gpg [-f FILE] [--allow-loose-perms]`, `secret decrypt -t TARGET [-y] [-a] [-o FILE | --force-tty]`, `secret list [PATTERN] [-a]`, `secret recipients`. Same contract: stdout is the secret only (byte-exact) or the `-o` path, diagnostics on stderr, non-zero exit on failure; no secret on argv; recipient-list encryption verified by packet count and round trip; `.bak` restored on failure. Fallback stores/repos come from `SCITEX_SECURITY_SECRET_FALLBACK_{STORES,REPOS}` or the `secret` config section; nothing fleet-specific is built in.
+- `secret` noun and `scitex_security.secret`: the GPG password store moved in from the `encrypt.sh` / `decrypt.sh` shell tools, which become thin wrappers. `secret encrypt -t NAME.gpg [-f FILE] [--allow-loose-perms]`, `secret decrypt -t TARGET [-y] [-a] [-o FILE | --force-tty]`, `secret list [PATTERN] [-a]`, `secret list-recipients`. Same contract: stdout is the secret only (byte-exact) or the `-o` path, diagnostics on stderr, non-zero exit on failure; no secret on argv; recipient-list encryption verified by packet count and round trip; `.bak` restored on failure. Fallback stores/repos come from `SCITEX_SECURITY_SECRET_FALLBACK_{STORES,REPOS}` or the `secret` config section; nothing fleet-specific is built in.
 
 ### Added (0.4.4)
 

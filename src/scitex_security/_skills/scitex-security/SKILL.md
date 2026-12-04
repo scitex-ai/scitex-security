@@ -1,7 +1,7 @@
 ---
 name: scitex-security
 description: |
-  [WHAT] GitHub security-alert utilities (Dependabot, secret scanning, code scanning), a bandit/shellcheck/pip-audit sweep, a look-alike (typosquat / IDN homograph) domain watch, secret redaction of agent tool output (gitleaks + exact env values), operator-run credential rotation for signed encrypted payloads, and the GPG password store (`scitex-security secret encrypt|decrypt|list|recipients`).
+  [WHAT] GitHub security-alert utilities (Dependabot, secret scanning, code scanning), a bandit/shellcheck/pip-audit sweep, a look-alike (typosquat / IDN homograph) domain watch, secret redaction of agent tool output (gitleaks + exact env values), operator-run credential rotation for signed encrypted payloads, and the GPG password store (`scitex-security secret encrypt|decrypt|list|list-recipients`).
   [WHEN] Checking open security alerts on GitHub repos, sweeping a repo, watching for impersonation domains of a domain you own, masking secrets in text or agent hook output (`scitex-security redact`), or rotating a credential inside a signed payload (`scitex-security rotate-credential`).
   [HOW] `from scitex_security import check_github_alerts` or `scitex-security --help`.
 primary_interface: python
@@ -38,7 +38,7 @@ signatures.
 - [06_secret-redaction.md](06_secret-redaction.md) — `redact`: gitleaks + exact credential env values; Claude Code PostToolUse hook mode
 - [07_credential-rotation.md](07_credential-rotation.md) — operator-run `rotate-credential` for signed encrypted payloads
 - [08_credentials.md](08_credentials.md) — `credentials status/check` (audit) and `approve/rotate` (rotation); `migrate-layout`
-- [09_password-store.md](09_password-store.md) — `secret encrypt/decrypt/list/recipients`: GPG store to every host, byte-exact stdout contract
+- [09_password-store.md](09_password-store.md) — `secret encrypt/decrypt/list/list-recipients`: GPG store to every host, byte-exact stdout contract
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables

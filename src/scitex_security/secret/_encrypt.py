@@ -166,10 +166,21 @@ def _stage(source: Source, in_file: Path, target: str, allow_loose: bool) -> str
         return "stream"
     stdin = sys.stdin
     if stdin is not None and stdin.isatty():
-        # No echo, no history, nothing in the process table.
-        typed = getpass.getpass(
-            f"secret for {target} (input hidden): ", stream=sys.stderr
-        )
+        # No echo, no history, nothing in the process table. A getpass that
+        # would fall back to an echoing stream is refused, not tolerated.
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            try:
+                # audit-cli: interactive-ok -- stdin and -f FILE are the scripted paths; this hidden prompt is the TTY-only third way (never argv)
+                typed = getpass.getpass(
+                    f"secret for {target} (input hidden): ", stream=sys.stderr
+                )
+            except getpass.GetPassWarning:
+                raise SecretError(
+                    f"{COMMAND}: ERROR: cannot read a hidden value here; pipe it or use -f FILE"
+                ) from None
         in_file.write_bytes(typed.encode())
         del typed
         return "hidden prompt"

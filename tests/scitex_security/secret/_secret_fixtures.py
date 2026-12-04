@@ -1,4 +1,5 @@
-"""Fixtures for the password-store tests: REAL gpg, throwaway keys, temp stores.
+"""Shared fixtures for the password-store tests (imported by each test module;
+not a conftest.py, so it cannot shadow another directory's `conftest`): REAL gpg, throwaway keys, temp stores.
 
 Hermetic by construction. Every test gets its own HOME, PW_DIR, PW_REPO and
 TMPDIR under tmp_path, and a GNUPGHOME holding keys generated here without
@@ -10,7 +11,10 @@ is exclusive by contract). Every secret is a dummy value.
 from __future__ import annotations
 
 import os
+import pty
+import select
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -60,13 +64,9 @@ def _new_key(home: Path, uid: str) -> tuple[str, str]:
     return primary, fprs[1]
 
 
-@pytest.fixture(scope="session")
-def keyring(tmp_path_factory):
+def _make_keyring(base: Path):
     """A keyring holding two host secret keys, plus a foreign host whose
     secret key is NOT in it (its public key is exported only)."""
-    if shutil.which("gpg") is None:
-        pytest.skip("gpg is not installed in this environment")
-    base = tmp_path_factory.mktemp("gnupg")
     home = base / "home"
     home.mkdir(mode=0o700)
     host1, host1_sub = _new_key(home, "Dummy Host1 <host1@example.invalid>")
@@ -81,8 +81,11 @@ def keyring(tmp_path_factory):
         ("foreign", foreign, foreign_home),
     ):
         pubs[name] = (fpr, _gpg(h, "--armor", "--export", fpr))
-    yield {"home": home, "pubs": pubs, "host1_sub": host1_sub}
-    for h in (home, foreign_home):
+    return {"home": home, "pubs": pubs, "host1_sub": host1_sub}
+
+
+def _kill_agents(base: Path) -> None:
+    for h in (base / "home", base / "foreign"):
         subprocess.run(
             ["gpgconf", "--homedir", str(h), "--kill", "gpg-agent"],
             capture_output=True,
@@ -144,18 +147,29 @@ class PwEnv:
         )
 
     def put(self, name: str, value: bytes) -> None:
-        r = self.cli("encrypt", "-t", name, data=value)
-        assert r.returncode == 0, r.stderr.decode()
+        """Arrange-step helper: store through the in-process API (real gpg),
+        saving an interpreter start per entry; the CLI is exercised where it
+        is the behaviour under test."""
+        from scitex_security.secret import encrypt
+
+        encrypt(name, value, store=self.store, repo=self.repo)
 
     def get(self, name: str, *extra: str) -> subprocess.CompletedProcess:
         return self.cli("decrypt", "-t", name, *extra)
 
 
 @pytest.fixture
-def pw(tmp_path, keyring):
+def pw(tmp_path):
     """A hermetic store; the in-process Python API sees the same environment
     (set here and restored on teardown)."""
-    env = PwEnv(tmp_path, keyring)
+    if shutil.which("gpg") is None:
+        pytest.skip("gpg is not installed in this environment")
+    gnupg = tmp_path / "gnupg"
+    gnupg.mkdir()
+    keyring = _make_keyring(gnupg)
+    root = tmp_path / "pw"
+    root.mkdir()
+    env = PwEnv(root, keyring)
     env.add_recipient("host1")
     env.add_recipient("host2")
     saved = {k: os.environ.get(k) for k in CLEAN_ENV_DROP + ("HOME", "TMPDIR")}
@@ -171,3 +185,86 @@ def pw(tmp_path, keyring):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+        _kill_agents(gnupg)
+
+
+# --- shared helpers and data-population fixtures ---------------------------
+BINARY = b"\x00\x01dummy\xff\xfe\n\x00tail\n"
+
+CAP = 8 * 1024 * 1024
+
+
+def _mode(path) -> int:
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def _packets(pw, path) -> int:
+    out = subprocess.run(
+        ["gpg", "--batch", "--list-packets", str(path)],
+        capture_output=True,
+        env=pw.env,
+        check=False,
+    ).stdout.decode(errors="replace")
+    return sum(1 for line in out.splitlines() if "pubkey enc packet" in line)
+
+
+def _err(r) -> str:
+    return r.stderr.decode()
+
+
+@pytest.fixture
+def populated(pw):
+    for name in (
+        "ywatanabe@example.invalid",
+        "admin@example.invalid",
+        "scitex",
+        "support@example.invalid",
+        "bash-config-0123abcd",
+        "bash-archive-feedbeef",
+    ):
+        pw.put(f"{name}.gpg", f"dummy-{name}".encode())
+    return pw
+
+
+@pytest.fixture
+def priv(pw):
+    pw.put("svc.gpg", b"dummy-svc\n")
+    d = pw.root / "priv"
+    d.mkdir(mode=0o700)
+    return d
+
+
+def _run_on_pty(pw, *args):
+    """Run the CLI with stdout on a real pseudo-terminal; return (rc, tty bytes, stderr)."""
+    master, slave = pty.openpty()
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "scitex_security", "secret", *args],
+        stdin=subprocess.DEVNULL,
+        stdout=slave,
+        stderr=subprocess.PIPE,
+        env=pw.env,
+    )
+    os.close(slave)
+    chunks = []
+    while True:
+        ready, _, _ = select.select([master], [], [], 60)
+        if not ready:
+            break
+        try:
+            block = os.read(master, 4096)
+        except OSError:
+            break
+        if not block:
+            break
+        chunks.append(block)
+    _, err = proc.communicate(timeout=60)
+    os.close(master)
+    return proc.returncode, b"".join(chunks), err.decode()
+
+
+@pytest.fixture
+def loose_file(pw):
+    src = pw.root / "plain"
+    src.write_bytes(b"dummy-from-file")
+    src.chmod(0o644)
+    return src
