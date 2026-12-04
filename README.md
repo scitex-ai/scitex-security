@@ -116,6 +116,23 @@ for report in result["reports"]:
 
 Daily systemd user units: [`examples/systemd/`](examples/systemd/).
 
+## Password store
+
+A GPG store encrypted to every recipient host's public key. stdout is the
+secret only (byte-exact), every diagnostic goes to stderr, and a secret never
+appears on a command line.
+
+```bash
+printf '%s' "$X" | scitex-security secret encrypt -t service.gpg   # or -f FILE (chmod 600)
+PW="$(scitex-security secret decrypt -t service.gpg)"
+scitex-security secret decrypt -t service -o ~/.private/service.secret  # fresh 0600 file
+scitex-security secret list [PATTERN] [-a]
+scitex-security secret list-recipients
+```
+
+Store: `$PW_DIR` (exclusive) or `~/.pw`; recipients:
+`$PW_REPO/src/.gnupg.d/<host>/fingerprint`. See the `09_password-store` skill.
+
 ## Demo
 
 ```mermaid
