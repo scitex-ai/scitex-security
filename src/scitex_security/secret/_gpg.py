@@ -83,7 +83,12 @@ def recipients_dir(repo: Optional[Path] = None) -> Path:
     return (repo if repo is not None else recipient_repo()) / RECIPIENTS_SUBDIR
 
 
-def recipients(repo: Optional[Path] = None, *, quiet: bool = False) -> List[Recipient]:
+def recipients(
+    repo: Optional[Path] = None,
+    *,
+    quiet: bool = False,
+    directory: Optional[Path] = None,
+) -> List[Recipient]:
     """The validated, deduplicated recipient list.
 
     Each ``<repo>/src/.gnupg.d/<host>/fingerprint`` must be 40-64 hex
@@ -91,9 +96,13 @@ def recipients(repo: Optional[Path] = None, *, quiet: bool = False) -> List[Reci
     decrypts nothing, and an attacker's extra "recipient" would silently
     receive every future secret. A duplicate fingerprint counts once.
 
+    ``directory`` names the recipient directory itself (``<host>/fingerprint``
+    entries directly inside it) instead of ``<repo>/src/.gnupg.d``; the
+    restricted class keeps its keeper key that way, apart from the host keys.
+
     Returns an empty list when there are none; :func:`encrypt` refuses that.
     """
-    rdir = recipients_dir(repo)
+    rdir = Path(directory) if directory is not None else recipients_dir(repo)
     out: List[Recipient] = []
     seen = set()
     if not rdir.is_dir():

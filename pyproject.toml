@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scitex-security"
-version = "0.5.0"
+version = "0.6.0"
 description = "Unified security scanning for the SciTeX ecosystem: bandit + shellcheck + pip-audit + GitHub alerts (Dependabot, secret scanning, code scanning) in one orchestrator, plus a look-alike (typosquat / homograph) domain watch"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -95,3 +95,9 @@ ignore = ["E501"]
 
 [tool.scitex-linter]
 library_dirs = ["src", "tests", "apps", "config", "docs", "examples"]
+
+[tool.scitex_dev]
+# §6a: names owned by other programs, read here but not ours to rename.
+#   COLUMNS    POSIX terminal width (secret list)
+#   GNUPGHOME  GnuPG's own keyring location (secret store, grant keeper)
+env_allowlist = ["COLUMNS", "GNUPGHOME"]

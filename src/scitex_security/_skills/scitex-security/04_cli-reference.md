@@ -26,6 +26,13 @@ scitex-security --help
 | `scitex-security secret decrypt -t TARGET [-y] [-o FILE \| --force-tty]` | Print the secret byte-exact (stdout) or write a fresh 0600 file |
 | `scitex-security secret list [PATTERN] [-a]` | List store targets (stderr) |
 | `scitex-security secret list-recipients` | Recipient hosts and fingerprints |
+| `scitex-security secret encrypt --restricted -t NAME.gpg [--replace]` | Store a restricted secret (keeper key only; no host key) |
+| `scitex-security secret request NAME --reason TEXT [--ttl 30m]` | Ask the operator for a restricted secret; stdout is the grant id |
+| `scitex-security secret grant-status [--all] [--everyone] [--json]` | Grants and the time left (reads the operator's answers first) |
+| `scitex-security secret read-granted NAME` | Print the secret byte-exact while the caller's grant is approved |
+| `scitex-security secret revoke [GRANT\|NAME] [--all --yes] [--dry-run]` | Close live grants now |
+| `scitex-security secret retire NAME` | Close a restricted secret's grants and set its ciphertext aside |
+| `scitex-security secret serve-grants --socket PATH [--allow-uid N] [--dry-run]` | Run the grant keeper (as a dedicated account) |
 | `scitex-security list-python-apis` | List public Python API surface |
 | `scitex-security skills list` | List bundled agent skill files |
 | `scitex-security skills install` | Install skills into `~/.scitex/dev/skills/` |
