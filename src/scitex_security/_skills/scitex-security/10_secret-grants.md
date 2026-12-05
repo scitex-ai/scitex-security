@@ -27,7 +27,7 @@ scitex-security secret retire dns-admin        # close grants, move the cipherte
 | State | Entered when | Leaves by |
 |---|---|---|
 | `pending` | `request` sent the operator one question with a one-time code | answer, lapse (`approval_window`), revoke |
-| `approved` | a verified reply whose first line is `OK <code>` | TTL (starts at approval), revoke |
+| `approved` | a verified reply whose first line satisfies every approval factor: by default `OK <code> <authenticator code>` | TTL (starts at approval), revoke |
 | `denied` | a verified `NO`, or 3 wrong codes | final |
 | `expired` | not answered in time, or TTL over | final |
 | `revoked` | `revoke` / `retire` (anyone who can reach the keeper) | final |
@@ -47,6 +47,32 @@ the grant.
 - The reason is one line of 10 to 160 characters without control characters.
   The operator sees it marked as the agent's words.
 
+## Approval factors
+
+A factor decides what an answer must prove. All configured factors must
+accept the same answer (`secret_grants.factors`, default `[code, totp]`).
+
+| Factor | Proves | Notes |
+|---|---|---|
+| `code` | the answer belongs to this grant | the one-time code sent with the question; anyone who can read the question knows it. Always required |
+| `totp` | the answerer holds the operator's authenticator app | RFC 6238, 6 digits, 30 s steps. The secret exists only on the keeper, so reading or forging the operator's mail is not enough |
+| `package.module:factory` | whatever it implements (`name`, `unready()`, `verify()`) | e.g. a passkey factor |
+
+```bash
+scitex-security secret enroll-totp                  # on the keeper, on a terminal: shows the QR code ONCE
+scitex-security secret enroll-totp --confirm 123456 # activates it with one code from the app
+```
+
+- A request is refused while a factor is not ready (no authenticator enrolled).
+- An authenticator step is accepted once, and only if newer than every step
+  accepted before; it is used up even when the mailed code was wrong.
+- Window: `totp_max_age` back (default `5m`, because the answer travels by mail
+  and is read at the next poll) and one step ahead. `totp_max_age: 30s` gives
+  the strict RFC window.
+- Five wrong authenticator codes in ten minutes lock the factor for that time.
+- With `factors: [code]` the mailed code alone approves: only as strong as the
+  operator's mailbox.
+
 ## Keeper
 
 ```bash
@@ -59,8 +85,16 @@ restricted key. Clients reach it through the socket
 the caller's Unix user and process id from the kernel, never from the message.
 The agent name is the caller's own claim inside that Unix user.
 
-With no socket configured the calling process is its own keeper. That is
-bookkeeping (ask, record, expire), not a barrier: the caller holds the key.
+A keeper on another host is reached through a relay command. On the keeper
+host, a login without a shell gets `scitex-security secret relay-grants
+--socket PATH` as its SSH forced command; it carries one request line to the
+socket and returns one answer line, and takes nothing else from the client.
+Clients set `secret_grants.relay` (or `$SCITEX_SECURITY_GRANTS_RELAY`), for
+example `[ssh, -T, grants-client@keeper-host]`.
+
+With neither a socket nor a relay configured the calling process is its own
+keeper. That is bookkeeping (ask, record, expire), not a barrier: the caller
+holds the key, and the authenticator secret with it.
 
 ## Approval channels
 
@@ -84,6 +118,30 @@ secret_grants:
     replies: [list-replies, --since-minutes, "{since_minutes}"]
 ```
 
+`mail` is for a keeper that runs apart from the agents: it sends the question
+from a mailbox of its own (SMTP) and reads the answers from that mailbox (IMAP,
+opened read-only), so no agent stands between the keeper and the operator.
+
+```yaml
+secret_grants:
+  channel: mail
+  channel_options:
+    address: keeper@example.org        # used by the keeper only
+    operator: operator@example.org
+    password_file: ~/.scitex/security/mail-password   # 0600, owned by the keeper
+    smtp: {host: smtp.example.org, port: 465, security: ssl}   # or 587 / starttls
+    imap: {host: imap.example.org, port: 993}
+    language: en                       # or ja
+    authserv_id: mx.example.org        # optional
+```
+
+A reply is verified only when it has exactly one From address (the
+operator's), is addressed to the keeper's mailbox, names in `In-Reply-To` /
+`References` the Message-ID of a question this keeper sent (a matching subject
+is not enough), and the topmost `Authentication-Results` header says dkim=pass
+or dmarc=pass and "fail" nowhere. Standard library only; any IMAP/SMTP provider
+with TLS. Unencrypted connections are refused except to localhost.
+
 `command` runs two programs. `ask` gets a scitex-notification `notice` (JSON,
 kind NEEDS-YOU, one question; the recommended answer is always "deny") in a
 private temp file that is wiped afterwards. `replies` prints one JSON object
@@ -93,7 +151,7 @@ per line: `{"event_id", "reply_id", "verified", "text"}`; only the JSON value
 ## Audit
 
 `<state>/audit.jsonl` (0600), one record per event: `stored`, `requested`,
-`asked`, `request-refused`, `approved`, `reply-ignored`, `denied`, `released`,
+`asked`, `request-refused`, `approved`, `reply-ignored`, `totp-enrolled`, `totp-confirmed`, `denied`, `released`,
 `read-refused`, `expired`, `revoked`, `retired`, `failed`. Each record names
 the SHA-256 of the previous line (`prev`); `GrantState.verify_audit()` finds an
 edited, removed or inserted record. No record holds a code or a secret.
@@ -106,6 +164,8 @@ edited, removed or inserted record. No record holds a code or a secret.
 | restricted store | `SCITEX_SECURITY_RESTRICTED_STORE` | `store` | `~/.scitex/security/restricted/store` |
 | keeper public keys | `SCITEX_SECURITY_RESTRICTED_RECIPIENTS` | `recipients` | `~/.scitex/security/restricted/recipients/<name>/{fingerprint,public.asc}` |
 | keeper socket | `SCITEX_SECURITY_GRANTS_SOCKET` | `socket` | unset |
+| relay to a remote keeper | `SCITEX_SECURITY_GRANTS_RELAY` | `relay` | unset |
+| authenticator secret and replay state | | | `<state>/totp.json` (0600, keeper only) |
 | caller name | `SCITEX_SECURITY_AGENT_ID`, then `SCITEX_CARDS_AGENT_ID` | | login name; `--agent` overrides |
 
 ## What it does not protect against

@@ -38,6 +38,7 @@ from ._encrypt import EncryptResult, encrypt
 from ._gpg import Recipient, recipients
 from ._grant_channel import ApprovalChannel, Ask, ChannelError, Reply
 from ._grant_engine import GrantEngine
+from ._grant_factor import ApprovalFactor, TotpStore, Verdict
 from ._grant_model import Caller, Grant, GrantSettings, GrantState
 from ._store import (
     StoreListing,
@@ -51,6 +52,7 @@ from ._store import (
 __all__ = [
     "MAX_SECRET_BYTES",
     "ApprovalChannel",
+    "ApprovalFactor",
     "Ask",
     "Caller",
     "ChannelError",
@@ -63,6 +65,8 @@ __all__ = [
     "Reply",
     "SecretError",
     "StoreListing",
+    "TotpStore",
+    "Verdict",
     "bash_quote",
     "candidate_stores",
     "check_output_path",

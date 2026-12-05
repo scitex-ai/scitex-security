@@ -53,7 +53,7 @@ def test_only_the_first_line_of_a_reply_decides(text, want):
     # Arrange
     reply = text
     # Act
-    got = parse_decision(reply)
+    got = parse_decision(reply)[:2]
     # Assert
     assert got == want
 

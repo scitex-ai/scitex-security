@@ -327,11 +327,16 @@ def call(
             ) from None
     finally:
         conn.close()
+    return _decode(raw)
+
+
+def _decode(raw: bytes) -> dict:
     try:
         answer = json.loads(raw)
     except ValueError:
         raise SecretError("the keeper sent an unreadable answer") from None
-    if not answer.get("ok"):
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        answer = answer if isinstance(answer, dict) else {}
         raise SecretError(
             str(answer.get("error") or "the keeper refused"),
             list(answer.get("notes") or []),
@@ -340,6 +345,65 @@ def call(
     return answer
 
 
-__all__ = ["PROTOCOL_VERSION", "call", "dispatch", "serve"]
+def call_relay(argv, payload: dict, timeout: float = 300.0) -> dict:
+    """Send one request through a relay program and return the result.
+
+    The program (typically ``ssh -T grants-client@keeper-host``, an account
+    forced to run :func:`relay`) gets the request line on stdin and prints
+    the keeper's answer line. Nothing but that one line is sent.
+    """
+    import subprocess
+
+    line = json.dumps(dict(payload, v=PROTOCOL_VERSION)).encode() + b"\n"
+    try:
+        proc = subprocess.run(
+            [os.path.expanduser(argv[0]), *argv[1:]],
+            input=line,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SecretError(
+            f"cannot reach the keeper through the relay ({type(exc).__name__})"
+        ) from None
+    first = proc.stdout.split(b"\n", 1)[0]
+    if not first.strip():
+        raise SecretError(
+            f"the relay gave no answer (exit {proc.returncode})",
+            ["  check the relay command (secret_grants.relay) and the keeper"],
+        )
+    return _decode(first)
+
+
+def relay(socket_path: "str | os.PathLike[str]", stdin, stdout) -> None:
+    """Carry ONE request line from ``stdin`` to the keeper's socket and
+    write its answer line to ``stdout``.
+
+    This is the whole remote interface: run it as the forced command of a
+    login that has no shell. It reads no arguments from the client, so
+    there is nothing to inject; the keeper sees this process's Unix user.
+    """
+    line = stdin.readline(MAX_LINE + 1)
+    if len(line) > MAX_LINE:
+        raise SecretError("request too large")
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        conn.settimeout(300.0)
+        try:
+            conn.connect(str(socket_path))
+            conn.sendall(line.rstrip(b"\n") + b"\n")
+            answer = _read_line(conn)
+        except OSError as exc:
+            raise SecretError(
+                f"cannot reach the keeper at {socket_path} ({type(exc).__name__})"
+            ) from None
+    finally:
+        conn.close()
+    stdout.write(answer + b"\n")
+    stdout.flush()
+
+
+__all__ = ["PROTOCOL_VERSION", "call", "call_relay", "dispatch", "relay", "serve"]
 
 # EOF

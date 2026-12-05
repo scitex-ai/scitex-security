@@ -26,7 +26,8 @@ Where things are (highest precedence first)
     keys     ``$SCITEX_SECURITY_RESTRICTED_RECIPIENTS``,
              ``secret_grants.recipients``, ``<root>/restricted/recipients``
     socket   ``$SCITEX_SECURITY_GRANTS_SOCKET``, ``secret_grants.socket``
-             (unset: the caller is its own keeper -- see ``_grant_broker``)
+    relay    ``$SCITEX_SECURITY_GRANTS_RELAY``, ``secret_grants.relay`` (a command
+             reaching a keeper elsewhere; neither set: the caller is its own keeper)
 
 ``<root>`` is ``$SCITEX_SECURITY_HOME``, else ``$SCITEX_DIR/security``, else
 ``~/.scitex/security``.
@@ -45,6 +46,7 @@ import os
 import pwd
 import re
 import secrets as _secrets
+import shlex
 import socket
 import tempfile
 from dataclasses import asdict, dataclass, field
@@ -57,6 +59,7 @@ ENV_DIR = "SCITEX_SECURITY_GRANTS_DIR"
 ENV_STORE = "SCITEX_SECURITY_RESTRICTED_STORE"
 ENV_RECIPIENTS = "SCITEX_SECURITY_RESTRICTED_RECIPIENTS"
 ENV_SOCKET = "SCITEX_SECURITY_GRANTS_SOCKET"
+ENV_RELAY = "SCITEX_SECURITY_GRANTS_RELAY"
 #: Who is asking. The first one set wins; ``--agent`` overrides both.
 ENV_AGENT = ("SCITEX_SECURITY_AGENT_ID", "SCITEX_CARDS_AGENT_ID")
 CONFIG_SECTION = "secret_grants"
@@ -202,6 +205,9 @@ class GrantSettings:
     poll_interval_s: int = 20
     channel: str = ""
     channel_options: dict = field(default_factory=dict)
+    factors: tuple = ("code", "totp")  # what an answer must prove
+    totp_max_age_s: int = 300
+    relay: tuple = ()  # command that reaches a keeper on another host
 
     @classmethod
     def load(
@@ -231,6 +237,7 @@ class GrantSettings:
                     f"{CONFIG_SECTION}.{key} must be a whole number"
                 ) from None
 
+        relay = env.get(ENV_RELAY) or sec.get("relay") or ()
         sock = env.get(ENV_SOCKET) or sec.get("socket")
         options = sec.get("channel_options") or {}
         if not isinstance(options, dict):
@@ -252,6 +259,11 @@ class GrantSettings:
             poll_interval_s=count("poll_interval", 20),
             channel=str(sec.get("channel") or ""),
             channel_options=dict(options),
+            factors=_globs(sec.get("factors", ("code", "totp"))),
+            totp_max_age_s=parse_ttl(sec.get("totp_max_age", "5m")),
+            relay=tuple(shlex.split(relay))
+            if isinstance(relay, str)
+            else _globs(relay),
         )
 
     def requestable(self, name: str) -> bool:

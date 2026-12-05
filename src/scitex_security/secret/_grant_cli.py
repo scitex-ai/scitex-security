@@ -56,17 +56,19 @@ def keeper(agent: Optional[str] = None) -> Callable[..., dict]:
         return lambda op, **fields: call(
             settings.socket, dict(fields, op=op, agent=caller.agent)
         )
+    if settings.relay:
+        from ._grant_broker import call_relay
+
+        return lambda op, **fields: call_relay(
+            settings.relay, dict(fields, op=op, agent=caller.agent)
+        )
 
     def local(op: str, **fields) -> dict:
         from ._grant_broker import dispatch
-        from ._grant_channel import load_channel
+        from ._grant_channel import channel_for
         from ._grant_engine import GrantEngine
 
-        channel = (
-            load_channel(settings.channel, settings.channel_options)
-            if settings.channel
-            else None
-        )
+        channel = channel_for(settings) if settings.channel else None
         return dispatch(GrantEngine(settings, channel), op, fields, caller)
 
     return local
@@ -139,7 +141,8 @@ def request_cmd(name, reason, ttl, agent, as_json) -> None:
     """
     try:
         result = keeper(agent)("request", name=name, reason=reason, ttl=ttl)
-        if GrantSettings.load().socket is None:
+        where = GrantSettings.load()
+        if where.socket is None and not where.relay:
             warn(
                 "no keeper socket is configured: this process is its own keeper. "
                 "The grant is recorded and expires, but nothing stops this "
@@ -330,7 +333,7 @@ def serve_cmd(socket_path, socket_mode, allow_uids, dry_run) -> None:
       $ scitex-security secret serve-grants --socket /run/scitex-grants/keeper.sock
     """
     from ._grant_broker import serve
-    from ._grant_channel import load_channel
+    from ._grant_channel import channel_for
     from ._grant_engine import GrantEngine
 
     try:
@@ -340,7 +343,7 @@ def serve_cmd(socket_path, socket_mode, allow_uids, dry_run) -> None:
             raise SecretError(
                 "no socket: pass --socket PATH or set secret_grants.socket", code=2
             )
-        channel = load_channel(settings.channel, settings.channel_options)
+        channel = channel_for(settings)
         engine = GrantEngine(settings, channel)
         if dry_run:
             say(
@@ -372,6 +375,9 @@ def register(group: click.Group) -> None:
         serve_cmd,
     ):
         group.add_command(command)
+    from ._grant_keeper_cli import register as register_keeper
+
+    register_keeper(group)
 
 
 __all__ = ["keeper", "register", "store_restricted"]

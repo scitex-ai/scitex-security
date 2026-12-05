@@ -352,3 +352,82 @@ def test_with_no_keeper_running_the_client_says_so_and_prints_nothing(ge):
         b"",
         True,
     )
+
+
+def _relay_env(keeper, sock=None) -> dict:
+    """A client on "another host": no socket, only a relay command (here the
+    real forced command, run directly instead of through ssh)."""
+    env = keeper.ge.env(keeper.ge.agent_home, agent="agent-a")
+    env["SCITEX_SECURITY_GRANTS_RELAY"] = (
+        f"{sys.executable} -m scitex_security secret relay-grants "
+        f"--socket {sock or keeper.sock}"
+    )
+    return env
+
+
+def test_a_client_on_another_host_works_through_the_relay_command(keeper):
+    # Arrange
+    env = _relay_env(keeper)
+    keeper.store()
+    asked = keeper.ge.cli("request", "tmp-token", "--reason", REASON, env=env)
+    keeper.approve()
+    # Act
+    status = json.loads(keeper.ge.cli("grant-status", "--json", env=env).stdout)
+    got = keeper.ge.cli("read-granted", "tmp-token", env=env)
+    # Assert
+    assert (
+        asked.returncode,
+        "its own keeper" in asked.stderr.decode(),
+        status[0]["state"],
+        (got.returncode, got.stdout),
+    ) == (0, False, "approved", (0, SECRET))
+
+
+def test_a_relay_that_cannot_reach_the_keeper_refuses_in_the_protocol(keeper):
+    # Arrange
+    env = _relay_env(keeper, sock=keeper.sockdir / "nobody.sock")
+    # Act
+    r = keeper.ge.cli("read-granted", "tmp-token", env=env)
+    # Assert
+    assert (
+        r.returncode,
+        r.stdout,
+        "cannot reach the keeper at" in r.stderr.decode(),
+    ) == (1, b"", True)
+
+
+def test_the_relay_passes_refusals_through_unchanged(keeper):
+    # Arrange
+    env = _relay_env(keeper)
+    # Act
+    r = keeper.ge.cli("request", "prod-token", "--reason", REASON, env=env)
+    # Assert
+    assert (r.returncode, r.stdout, r.stderr.decode().splitlines()[0]) == (
+        1,
+        b"",
+        "request refused: 'prod-token.gpg' is not on the requestable list",
+    )
+
+
+def test_mail_plus_authenticator_approves_through_the_real_keeper(ge, start_keeper):
+    # Arrange
+    from scitex_security.secret._grant_factor import TotpStore, totp
+
+    key = b"12345678901234567890"
+    store = TotpStore(ge.state)
+    store.enroll(secret=key)
+    store.confirm(totp(key, time.time()), time.time())
+    ge.write_config(factors=["code", "totp"])
+    keeper = start_keeper()
+    keeper.store()
+    keeper.agent("request", "tmp-token", "--reason", REASON)
+    notice = ge.asked()[0]
+    code = ge.code_in(notice)
+    ge.answer(notice, f"OK {code}")  # what a forged mail could carry
+    forged = json.loads(keeper.agent("grant-status", "--json").stdout)[0]["state"]
+    # Act: the operator's own answer, with the app's next code.
+    ge.answer(notice, f"OK {code} {totp(key, time.time() + 30)}")
+    real = json.loads(keeper.agent("grant-status", "--json").stdout)[0]["state"]
+    got = keeper.agent("read-granted", "tmp-token")
+    # Assert
+    assert (forged, real, got.stdout) == ("pending", "approved", SECRET)
