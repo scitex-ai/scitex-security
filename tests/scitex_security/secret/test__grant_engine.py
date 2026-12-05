@@ -12,6 +12,8 @@ from __future__ import annotations
 import pytest
 from _grant_fixtures import (  # noqa: F401
     CALLER,
+    HOST_A,
+    HOST_B,
     OTHER_AGENT,
     OTHER_UID,
     SECRET,
@@ -495,11 +497,11 @@ def test_status_shows_only_the_callers_grants_unless_asked_for_all(stored):
     stored.put("tmp-other.gpg")
     clock = FakeClock()
     engine = stored.engine(FakeChannel(), clock)
-    mine = engine.request("tmp-token", REASON, "30m", CALLER)
+    mine = engine.request("tmp-token", REASON, "30m", HOST_A)
     clock.advance(1)
-    theirs = engine.request("tmp-other", REASON, "30m", OTHER_AGENT)
+    theirs = engine.request("tmp-other", REASON, "30m", HOST_B)
     # Act
-    got = ([g.id for g in engine.status(CALLER)], [g.id for g in engine.status()])
+    got = ([g.id for g in engine.status(HOST_A)], [g.id for g in engine.status()])
     # Assert
     assert got == ([mine.id], [mine.id, theirs.id])
 

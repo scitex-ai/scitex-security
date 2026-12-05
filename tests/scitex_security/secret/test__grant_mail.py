@@ -106,7 +106,10 @@ def test_the_question_is_mailed_from_the_keeper_to_the_operator_only(mail):
     # Act
     channel.ask(ASK)
     q = mail.question()
-    index = json.loads((mail.root / "mail-sent.json").read_text())
+    index = {
+        mid: row["event"]
+        for mid, row in json.loads((mail.root / "mail-sent.json").read_text()).items()
+    }
     # Assert
     assert (
         len(mail.post.sent),
@@ -214,7 +217,7 @@ def test_the_password_never_appears_in_what_the_channel_writes(mail):
 
 
 # ------------------------------------------------------------------- replies
-def test_a_threaded_authenticated_reply_from_the_operator_is_verified(mail):
+def test_a_threaded_reply_from_the_operator_to_the_keeper_is_verified(mail):
     # Arrange
     channel = mail.channel()
     channel.ask(ASK)
@@ -241,13 +244,9 @@ def test_a_threaded_authenticated_reply_from_the_operator_is_verified(mail):
         {"From": "someone-else@example.invalid"},
         {"From": f"{OPERATOR}, someone-else@example.invalid"},
         {"To": "another-box@example.invalid"},
-        {"auth": "mx.example.invalid; dkim=fail; dmarc=fail"},
-        {"auth": "mx.example.invalid; spf=pass"},
-        {"auth": "mx.example.invalid; dkim=pass; dmarc=fail"},
-        {"auth": ""},
     ],
 )
-def test_anything_less_is_reported_but_not_verified(mail, change):
+def test_another_sender_or_another_mailbox_is_reported_but_not_verified(mail, change):
     # Arrange
     channel = mail.channel()
     channel.ask(ASK)
@@ -258,10 +257,54 @@ def test_anything_less_is_reported_but_not_verified(mail, change):
     assert (reply.event_id, reply.verified) == (ASK.event_id, False)
 
 
-def test_a_verdict_the_sender_wrote_below_the_servers_does_not_count(mail):
-    # Arrange: the receiving server's header is on top and says fail; the
-    # sender slipped in a passing one of its own further down.
+@pytest.mark.parametrize(
+    "auth",
+    ["", "x; dkim=pass", "mx.example.invalid; dkim=fail; dmarc=fail", PASS_AUTH],
+)
+def test_the_authentication_header_decides_nothing_by_default(mail, auth):
+    # Arrange: on a provider that writes no verdict of its own, this header is
+    # whatever the sender wrote, so it must neither help nor hurt.
     channel = mail.channel()
+    channel.ask(ASK)
+    mail.answer("OK ABCD-EFGH", auth=auth)
+    # Act
+    (reply,) = channel.replies(time.time() - 60)
+    # Assert
+    assert reply.verified is True
+
+
+@pytest.mark.parametrize(
+    "auth, verified",
+    [
+        (PASS_AUTH, True),
+        ("mx.example.invalid; dkim=fail; dmarc=fail", False),
+        ("mx.example.invalid; dkim=fail; dkim=pass", False),
+        ("mx.example.invalid; spf=pass", False),
+        ("mx.attacker.invalid; dkim=pass; dmarc=pass", False),
+        ("", False),
+    ],
+)
+def test_where_the_server_is_trusted_its_verdict_must_pass_with_no_fail_at_all(
+    mail, auth, verified
+):
+    # Arrange
+    channel = mail.channel(
+        authserv_id="mx.example.invalid", trust_authentication_results=True
+    )
+    channel.ask(ASK)
+    mail.answer("OK ABCD-EFGH", auth=auth)
+    # Act
+    (reply,) = channel.replies(time.time() - 60)
+    # Assert
+    assert reply.verified is verified
+
+
+def test_a_verdict_the_sender_wrote_below_the_servers_does_not_count(mail):
+    # Arrange: the trusted server's header is on top and says fail; the
+    # sender slipped in a passing one of its own further down.
+    channel = mail.channel(
+        authserv_id="mx.example.invalid", trust_authentication_results=True
+    )
     channel.ask(ASK)
     q = mail.question()
     raw = (
@@ -277,16 +320,15 @@ def test_a_verdict_the_sender_wrote_below_the_servers_does_not_count(mail):
     assert reply.verified is False
 
 
-def test_with_authserv_id_set_only_that_servers_verdict_counts(mail):
+def test_trusting_the_header_needs_the_name_of_the_server(mail):
     # Arrange
-    channel = mail.channel(authserv_id="mx.example.invalid")
-    channel.ask(ASK)
-    mail.answer("OK ABCD-EFGH", auth="mx.attacker.invalid; dkim=pass; dmarc=pass")
-    mail.answer("OK ABCD-EFGH")
+    options = dict(mail.options, trust_authentication_results=True)
     # Act
-    replies = channel.replies(time.time() - 60)
+    message = refusal_text(load_channel, "mail", options)
     # Assert
-    assert [r.verified for r in replies] == [False, True]
+    assert message.startswith(
+        "channel_options.trust_authentication_results needs authserv_id"
+    )
 
 
 def test_a_matching_subject_without_the_message_id_is_not_reported_at_all(mail):
@@ -298,6 +340,36 @@ def test_a_matching_subject_without_the_message_id_is_not_reported_at_all(mail):
     replies = channel.replies(time.time() - 60)
     # Assert
     assert replies == []
+
+
+def test_a_flood_of_other_mail_under_the_operators_name_does_not_hide_the_answer(mail):
+    # Arrange: 60 mails "from the operator" that answer nothing of ours.
+    channel = mail.channel()
+    channel.ask(ASK)
+    for i in range(60):
+        mail.answer(f"noise {i}", In_Reply_To=f"<noise-{i}@example.invalid>")
+    mail.answer("OK ABCD-EFGH")
+    # Act
+    replies = channel.replies(time.time() - 60)
+    # Assert
+    assert [(r.reply_id, r.text.strip()) for r in replies] == [
+        ("imap:7:61", "OK ABCD-EFGH")
+    ]
+
+
+def test_too_many_answers_to_one_question_is_an_error_not_a_truncation(mail):
+    # Arrange
+    channel = mail.channel()
+    channel.ask(ASK)
+    for _ in range(51):
+        mail.answer("OK AAAA-AAAA")
+    # Act
+    message = refusal_text(channel.replies, time.time() - 60)
+    # Assert
+    assert message == (
+        "mail channel: 51 answers to open questions (more than 50); "
+        "refusing to pick among them"
+    )
 
 
 def test_replies_come_back_oldest_first_and_oversized_mail_is_skipped(mail):
@@ -328,6 +400,7 @@ def test_the_mailbox_is_only_ever_read(mail):
         "CAPABILITY",
         "LOGIN",
         "EXAMINE",
+        "UID SEARCH",
         "UID SEARCH",
         "UID FETCH",
         "UID FETCH",
@@ -398,12 +471,18 @@ def test_a_configuration_that_cannot_work_is_refused(mail, change, start):
 
 
 # ----------------------------------------------------------------- end to end
-def test_the_keeper_asks_by_mail_and_releases_on_a_two_factor_reply(stored):
-    # Arrange
-    box = Mail(stored.root / "mail", language="ja")
-    clock = FakeClock()
+def _two_factor_engine(stored, **options):
+    box = Mail(stored.root / "mail", **options)
+    # Real time: the channel dates its questions with the wall clock.
+    clock = FakeClock(time.time())
     enroll(stored, clock)
     engine = stored.engine(box.channel(), clock, factors=("code", "totp"))
+    return box, clock, engine
+
+
+def test_the_keeper_asks_by_mail_and_releases_on_a_two_factor_reply(stored):
+    # Arrange
+    box, clock, engine = _two_factor_engine(stored, language="ja")
     engine.request("tmp-token", "rotate the dummy record", "30m", CALLER)
     code = box.question().get_content().split("「OK ")[1][:9]
     box.answer(f"「ＯＫ　{code}　{app_code(clock)}」")
@@ -415,58 +494,92 @@ def test_the_keeper_asks_by_mail_and_releases_on_a_two_factor_reply(stored):
     assert (grant.state, data) == ("approved", SECRET)
 
 
-def test_a_forged_mail_with_the_right_code_approves_nothing(stored):
-    # Arrange: a mail "from the operator" that fails authentication.
-    box = Mail(stored.root / "mail")
-    engine = stored.engine(box.channel(), FakeClock())
+def test_a_forged_mail_with_the_right_code_and_a_forged_pass_approves_nothing(stored):
+    # Arrange: what an agent that can read the operator's mailbox can send: his
+    # From line, the right thread, the right code, a made-up "dkim=pass" --
+    # everything except the authenticator code.
+    box, _clock, engine = _two_factor_engine(stored)
     engine.request("tmp-token", "rotate the dummy record", "30m", CALLER)
     code = box.question().get_content().split('"OK ')[1][:9]
-    box.answer(f"OK {code}", auth="mx.example.invalid; spf=fail; dkim=none; dmarc=fail")
+    box.answer(f"OK {code}", auth="x; dkim=pass; dmarc=pass")
+    box.answer(f"OK {code} 000000", auth="x; dkim=pass; dmarc=pass")
     # Act
     settled = engine.poll(force=True)
     box.post.stop()
+    (grant,) = engine.status(CALLER)
+    # Assert: both forgeries were read (two wrong answers) and neither approved.
+    assert (settled, grant.state, grant.bad_codes) == ([], "pending", 2)
+
+
+def test_the_mail_channel_cannot_run_without_the_authenticator_factor(stored):
+    # Arrange
+    box = Mail(stored.root / "mail")
+    # Act
+    message = refusal_text(stored.engine, box.channel(), FakeClock())
+    box.post.stop()
     # Assert
-    assert (settled, engine.status(CALLER)[0].state) == ([], "pending")
+    assert message == (
+        "this approval channel needs the totp approval factor(s) "
+        "(secret_grants.factors)"
+    )
 
 
 @pytest.mark.parametrize(
-    "auth, allowed, verified",
-    [
-        ("", True, True),
-        ("mx.example.invalid; none", True, True),
-        ("", False, False),
-        ("mx.example.invalid; dkim=fail", True, False),
-        ("mx.example.invalid; spf=pass", True, False),
-    ],
+    "extra",
+    [{}, {"trust_authentication_results": True, "authserv_id": "mx.example.invalid"}],
 )
-def test_mail_without_any_verdict_counts_only_when_explicitly_allowed(
-    mail, auth, allowed, verified
-):
-    # Arrange
-    channel = mail.channel(allow_unauthenticated=allowed)
-    channel.ask(ASK)
-    mail.answer("OK ABCD-EFGH", auth=auth)
-    # Act
-    (reply,) = channel.replies(time.time() - 60)
-    # Assert
-    assert reply.verified is verified
-
-
-def test_unauthenticated_mail_is_refused_without_the_authenticator_factor(stored):
+def test_no_setting_lets_the_mail_channel_start_with_the_code_alone(stored, extra):
     # Arrange
     from scitex_security.secret._grant_channel import channel_for
 
-    box = Mail(stored.root / "mail", allow_unauthenticated=True)
+    box = Mail(stored.root / "mail", **extra)
     options = {k: v for k, v in box.options.items() if k != "state_dir"}
     code_only = replace(stored.settings, channel="mail", channel_options=options)
-    both = replace(code_only, factors=("code", "totp"))
     # Act
     message = refusal_text(channel_for, code_only)
-    accepted = type(channel_for(both)).__name__
     box.post.stop()
     # Assert
-    assert (message, accepted) == (
-        "channel_options.allow_unauthenticated needs the 'totp' approval "
-        "factor (secret_grants.factors)",
-        "MailChannel",
+    assert message == (
+        "the mail channel needs the 'totp' approval factor "
+        "(secret_grants.factors): mail alone proves nothing"
     )
+
+
+def test_the_operator_is_mailed_when_the_authenticator_locks(mail):
+    # Arrange
+    channel = mail.channel()
+    # Act
+    channel.alert("10 wrong authenticator codes in 24 hours")
+    alert = mail.question()
+    # Assert
+    assert (
+        str(alert["To"]),
+        str(alert["Subject"]),
+        (mail.root / "mail-sent.json").exists(),
+    ) == (
+        OPERATOR,
+        "[scitex-security] ALERT: 10 wrong authenticator codes in 24 hours",
+        False,
+    )
+
+
+def test_check_logs_in_to_both_servers_and_changes_nothing(mail):
+    # Arrange
+    channel = mail.channel()
+    # Act
+    channel.check()
+    # Assert
+    assert (mail.post.sent, mail.post.imap_commands) == (
+        [],
+        ["CAPABILITY", "LOGIN", "EXAMINE", "LOGOUT"],
+    )
+
+
+def test_check_fails_on_a_wrong_password(mail):
+    # Arrange
+    channel = mail.channel()
+    mail.password_file.write_text("not-the-password\n")
+    # Act
+    message = refusal_text(channel.check)
+    # Assert
+    assert message == "mail channel: SMTP login failed (SMTPAuthenticationError)"

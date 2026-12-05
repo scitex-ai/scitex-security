@@ -128,8 +128,19 @@ class _Imap(socketserver.StreamRequestHandler):
                 self.say(f"* OK [UIDVALIDITY {UIDVALIDITY}] stable")
                 self.say(f"{tag} OK [READ-ONLY] done")
             elif verb == "UID SEARCH":
-                uids = " ".join(str(i + 1) for i in range(len(self.box.inbox)))
-                self.say(f"* SEARCH {uids}".rstrip())
+                # Only what the channel uses: HEADER <name> "<value>".
+                found = []
+                if len(words) >= 5 and words[2].upper() == "HEADER":
+                    name = words[3].lower().encode() + b":"
+                    value = shlex.split(rest)[4].encode()
+                    for i, raw in enumerate(self.box.inbox):
+                        head = raw.split(b"\r\n\r\n", 1)[0].split(b"\n\n", 1)[0]
+                        unfolded = head.replace(b"\r\n ", b" ").replace(b"\n ", b" ")
+                        for line in unfolded.splitlines():
+                            if line.lower().startswith(name) and value in line:
+                                found.append(str(i + 1))
+                                break
+                self.say(("* SEARCH " + " ".join(found)).rstrip())
                 self.say(f"{tag} OK done")
             elif verb == "UID FETCH":
                 uid = int(words[2])

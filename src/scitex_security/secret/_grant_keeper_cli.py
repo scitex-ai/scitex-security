@@ -78,8 +78,13 @@ def _show_qr(uri: str) -> None:
     default=None,
     help="Activate the enrolment with one 6-digit code from the app.",
 )
+@click.option(
+    "--unlock",
+    is_flag=True,
+    help="Lift the lock set after too many wrong codes in a day.",
+)
 @click.option("--dry-run", is_flag=True, help="Report the enrolment state only.")
-def enroll_totp_cmd(issuer, account, replace, confirm_code, dry_run) -> None:
+def enroll_totp_cmd(issuer, account, replace, confirm_code, unlock, dry_run) -> None:
     """Enrol the operator's authenticator app on the keeper (run it there).
 
     Step 1 shows a QR code ONCE, on this terminal only; the secret behind
@@ -108,6 +113,11 @@ def enroll_totp_cmd(issuer, account, replace, confirm_code, dry_run) -> None:
             return
         with state.locked():
             now = time.time()
+            if unlock:
+                store.unlock()
+                state.audit("totp-unlocked", now)
+                say("authenticator unlocked")
+                return
             if confirm_code is not None:
                 store.confirm(confirm_code, now)
                 state.audit("totp-confirmed", now)
@@ -130,17 +140,31 @@ def enroll_totp_cmd(issuer, account, replace, confirm_code, dry_run) -> None:
 
 @click.command("relay-grants")
 @click.option("--socket", "socket_path", default=None, help="The keeper's socket.")
-def relay_cmd(socket_path) -> None:
+@click.option(
+    "--client",
+    required=True,
+    help="Who this SSH key is: written on every request, replacing what the "
+    "remote side sent. Grants are bound to it.",
+)
+@click.option(
+    "--agent",
+    default=None,
+    help="Also fix the agent label for this key (default: the caller's own).",
+)
+def relay_cmd(socket_path, client, agent) -> None:
     """Carry one request from stdin to the keeper's socket (forced command).
 
-    For a keeper on another host: give a login without a shell this as its
-    SSH forced command, and point clients at it with secret_grants.relay
-    (e.g. "ssh -T grants-client@keeper-host"). It takes nothing from the
-    client but one request line, and answers with one line.
+    For a keeper on another host: each client key in the relay login's
+    authorized_keys forces this command with its own --client NAME, e.g.
+
+      restrict,from="203.0.113.7",command="... relay-grants --socket S --client host-a" ssh-ed25519 ...
+
+    Only request, grant-status, read-granted and revoke of the client's own
+    grants pass; storing and retiring secrets stay on the keeper host.
 
     \b
     Example:
-      $ echo '{"v": 1, "op": "status", "agent": "a"}' | scitex-security secret relay-grants --socket PATH
+      $ echo '{"v": 1, "op": "status", "agent": "a"}' | scitex-security secret relay-grants --socket PATH --client host-a
     """
     from ._grant_broker import relay
 
@@ -148,7 +172,7 @@ def relay_cmd(socket_path) -> None:
         path = socket_path or GrantSettings.load().socket
         if path is None:
             raise SecretError("no socket: pass --socket PATH", code=2)
-        relay(path, sys.stdin.buffer, sys.stdout.buffer)
+        relay(path, sys.stdin.buffer, sys.stdout.buffer, client=client, agent=agent)
     except (SecretError, ConfigError, OSError) as exc:
         # The client reads stdout as protocol: refuse in the protocol too.
         message = exc.message if isinstance(exc, SecretError) else str(exc)

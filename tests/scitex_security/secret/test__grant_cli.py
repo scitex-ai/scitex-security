@@ -117,6 +117,7 @@ def test_when_the_mail_is_down_the_request_fails_and_the_grant_is_closed(stored)
     # Arrange
     stored.write_config(
         channel_options={
+            "trust_command_verified": True,
             "ask": [sys.executable, str(CHANNEL_CMD), "broken", str(stored.mail)],
             "replies": [sys.executable, str(CHANNEL_CMD), "replies", str(stored.mail)],
         }

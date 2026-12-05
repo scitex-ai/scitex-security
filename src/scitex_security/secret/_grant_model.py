@@ -35,23 +35,19 @@ Where things are (highest precedence first)
 
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
-import fcntl
 import fnmatch
 import hashlib
 import hmac
-import json
 import os
 import pwd
 import re
 import secrets as _secrets
 import shlex
 import socket
-import tempfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, List, Mapping, Optional, Sequence
+from typing import Any, List, Mapping, Optional
 
 from ._common import SecretError
 
@@ -200,8 +196,13 @@ class GrantSettings:
     default_ttl_s: int = 30 * 60
     max_ttl_s: int = 3600
     approval_window_s: int = 30 * 60
-    max_pending: int = 3
-    max_requests_per_hour: int = 5
+    max_pending: int = 1  # open questions, keeper-wide
+    max_pending_per_client: int = 1
+    max_requests_per_hour: int = 5  # per client
+    max_reads: int = 1  # releases per grant; 0 = until it expires
+    relay_users: tuple = ()  # accounts whose requests come through the relay
+    admin_users: tuple = ()  # accounts that may store, retire, revoke all
+    recipient_fingerprints: tuple = ()  # pinned keys of the restricted class
     poll_interval_s: int = 20
     channel: str = ""
     channel_options: dict = field(default_factory=dict)
@@ -254,8 +255,16 @@ class GrantSettings:
             default_ttl_s=parse_ttl(sec.get("default_ttl", "30m")),
             max_ttl_s=min(parse_ttl(sec.get("max_ttl", "1h")), HARD_MAX_TTL_S),
             approval_window_s=parse_ttl(sec.get("approval_window", "30m")),
-            max_pending=count("max_pending", 3),
+            max_pending=count("max_pending", 1),
+            max_pending_per_client=count("max_pending_per_client", 1),
             max_requests_per_hour=count("max_requests_per_hour", 5),
+            max_reads=count("max_reads", 1),
+            relay_users=_globs(sec.get("relay_users")),
+            admin_users=_globs(sec.get("admin_users")),
+            recipient_fingerprints=tuple(
+                f.replace(" ", "").upper()
+                for f in _globs(sec.get("recipient_fingerprints"))
+            ),
             poll_interval_s=count("poll_interval", 20),
             channel=str(sec.get("channel") or ""),
             channel_options=dict(options),
@@ -276,13 +285,20 @@ class GrantSettings:
 # -------------------------------------------------------------------- caller
 @dataclass(frozen=True)
 class Caller:
-    """Who is asking. ``uid`` and ``pid`` come from the kernel when a keeper
-    serves the request; ``agent`` is the caller's own claim within that uid."""
+    """Who is asking.
+
+    ``uid`` and ``pid`` come from the kernel when a keeper serves the
+    request. ``client`` is the name the relay was started with (fixed per
+    SSH key on the keeper, never taken from the request); it is empty for a
+    caller on the keeper host itself. ``agent`` is only a label the caller
+    chose: it tells requests apart, it proves nothing.
+    """
 
     agent: str
     uid: int
     pid: int
     host: str = ""
+    client: str = ""
 
     @classmethod
     def from_process(
@@ -323,9 +339,16 @@ class Grant:
     bad_codes: int = 0
     seen_replies: List[str] = field(default_factory=list)
     reads: int = 0
+    client: str = ""
+    ciphertext_sha256: str = ""
+
+    def same_principal(self, caller: Caller) -> bool:
+        """Asked through the same transport identity (relay client, or Unix
+        user on the keeper host)."""
+        return self.uid == caller.uid and self.client == caller.client
 
     def belongs_to(self, caller: Caller) -> bool:
-        return self.uid == caller.uid and self.agent == caller.agent
+        return self.same_principal(caller) and self.agent == caller.agent
 
     def code_matches(self, code: str) -> bool:
         return hmac.compare_digest(self.code_hash, hash_code(self.id, code))
@@ -342,6 +365,7 @@ class Grant:
             "name": self.name,
             "agent": self.agent,
             "uid": self.uid,
+            "client": self.client,
             "host": self.host,
             "state": self.state,
             "reason": self.reason,
@@ -366,138 +390,6 @@ def new_grant_id(now: float) -> str:
     return f"g-{stamp}-{_secrets.token_hex(4)}"
 
 
-# --------------------------------------------------------------------- state
-class GrantState:
-    """The grants and the audit log under one state directory."""
-
-    def __init__(self, directory: Path):
-        self.dir = Path(directory)
-        self.grants_dir = self.dir / "grants"
-        self.audit_path = self.dir / "audit.jsonl"
-
-    def prepare(self) -> None:
-        for d in (self.dir, self.grants_dir):
-            d.mkdir(parents=True, exist_ok=True, mode=0o700)
-            os.chmod(d, 0o700)
-
-    @contextlib.contextmanager
-    def locked(self) -> Iterator[None]:
-        self.prepare()
-        fd = os.open(self.dir / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            os.close(fd)
-
-    def save(self, grant: Grant) -> None:
-        fd, tmp = tempfile.mkstemp(prefix=".grant.", dir=str(self.grants_dir))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(asdict(grant), fh, sort_keys=True)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, self.grants_dir / f"{grant.id}.json")
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
-
-    def load_all(self) -> List[Grant]:
-        if not self.grants_dir.is_dir():
-            return []
-        out = []
-        for path in sorted(self.grants_dir.glob("g-*.json")):
-            try:
-                out.append(Grant(**json.loads(path.read_text(encoding="utf-8"))))
-            except (ValueError, TypeError) as exc:
-                # A grant that cannot be read grants nothing; say so loudly
-                # rather than skip it, so a damaged state is not mistaken
-                # for an empty one.
-                raise SecretError(f"unreadable grant file {path}: {exc}") from None
-        out.sort(key=lambda g: (g.created_at, g.id))
-        return out
-
-    # audit ----------------------------------------------------------------
-    def _last_line(self) -> bytes:
-        try:
-            with open(self.audit_path, "rb") as fh:
-                fh.seek(0, os.SEEK_END)
-                size = fh.tell()
-                fh.seek(max(0, size - 65536))
-                lines = fh.read().splitlines()
-        except FileNotFoundError:
-            return b""
-        return lines[-1] if lines else b""
-
-    def audit(
-        self,
-        event: str,
-        now: float,
-        *,
-        grant: Optional[Grant] = None,
-        caller: Optional[Caller] = None,
-        **detail: Any,
-    ) -> dict:
-        """Append one record. Call with the state lock held."""
-        record: dict = {"ts": iso(now), "event": event}
-        if grant is not None:
-            record.update(grant=grant.id, name=grant.name, agent=grant.agent)
-        if caller is not None:
-            record.update(
-                by_agent=caller.agent,
-                by_uid=caller.uid,
-                by_pid=caller.pid,
-                by_host=caller.host,
-            )
-        record.update({k: v for k, v in detail.items() if v is not None})
-        record["prev"] = hashlib.sha256(self._last_line()).hexdigest()
-        line = json.dumps(record, sort_keys=True, ensure_ascii=True) + "\n"
-        fd = os.open(self.audit_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:
-            os.write(fd, line.encode())
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        return record
-
-    def read_audit(self) -> List[dict]:
-        try:
-            raw = self.audit_path.read_bytes()
-        except FileNotFoundError:
-            return []
-        return [json.loads(line) for line in raw.splitlines() if line.strip()]
-
-    def verify_audit(self) -> int:
-        """Check the chain; return the number of records.
-
-        Raises
-        ------
-        SecretError
-            At the first record that does not name its predecessor's hash
-            (a line was edited, removed or inserted).
-        """
-        try:
-            lines = self.audit_path.read_bytes().splitlines()
-        except FileNotFoundError:
-            return 0
-        prev = b""
-        for i, line in enumerate(lines, 1):
-            want = hashlib.sha256(prev).hexdigest()
-            try:
-                got = json.loads(line).get("prev")
-            except ValueError:
-                got = None
-            if got != want:
-                raise SecretError(
-                    f"audit log {self.audit_path} is broken at record {i}"
-                )
-            prev = line
-        return len(lines)
-
-
-def live(grants: Sequence[Grant]) -> List[Grant]:
-    return [g for g in grants if g.state in LIVE_STATES]
-
+from ._grant_state import GrantState, live  # noqa: E402,F401  (re-exported)
 
 # EOF

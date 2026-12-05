@@ -1,0 +1,109 @@
+---
+description: |
+  [TOPIC] Secret-grant keeper: service, relay and approval channels
+  [DETAILS] Running the grant keeper (`secret serve-grants`) as a dedicated account, reaching it from other hosts through the forced-command relay (`secret relay-grants --client NAME`, one name per SSH key), administrator and client roles, and the approval channels (`mail` with its own mailbox, `command`, plug-ins): what counts as a verified reply and why the mail channel only runs with the authenticator factor.
+tags: [scitex-security-secret-grant-keeper]
+---
+
+# Secret-grant keeper, relay and approval channels
+
+The user-facing flow (request, read, revoke, limits, factors) is in
+[10_secret-grants.md](10_secret-grants.md). This leaf is for whoever runs the
+keeper.
+
+## Keeper
+
+```bash
+scitex-security secret serve-grants --socket /run/scitex-grants/keeper.sock [--allow-uid N] [--dry-run]
+```
+
+Run it as a dedicated, locked account whose `GNUPGHOME` alone holds the
+restricted key. Clients reach it through the socket
+(`$SCITEX_SECURITY_GRANTS_SOCKET` or `secret_grants.socket`); the keeper takes
+the caller's Unix user and process id from the kernel, never from the message.
+It checks its audit log at start and refuses to run on a broken one.
+
+A keeper on another host is reached through a relay. On the keeper host one
+login without a shell (listed in `relay_users`, or `--relay-user`) holds one
+line per client key, each forcing its own client name:
+
+```
+restrict,from="203.0.113.7",command="scitex-security secret relay-grants --socket S --client host-a" ssh-ed25519 AAAA...
+```
+
+The relay writes that name on the request, replacing whatever the remote side
+sent, and passes on only request, grant-status, read-granted and revoke with
+their known fields. Clients set `secret_grants.relay` (or
+`$SCITEX_SECURITY_GRANTS_RELAY`), for example `[ssh, -T, keeper-host]`.
+
+With neither a socket nor a relay configured the calling process is its own
+keeper and administrator. That is bookkeeping (ask, record, expire), not a
+barrier: the caller holds the key, and the authenticator secret with it.
+
+## Approval channels
+
+The keeper acts only on a reply the channel marks `verified`, and only on its
+first line. A channel has two operations (contract version 1):
+
+| Operation | Meaning |
+|---|---|
+| `ask(Ask)` | put the question in front of the operator; raise on failure |
+| `replies(since)` | return `Reply(event_id, reply_id, verified, text)`; `verified` only when the channel itself established that the operator answered this very question |
+
+```yaml
+# ~/.scitex/security/config.yaml (the keeper's)
+secret_grants:
+  allow: ["tmp-*", "dns-admin"]
+  deny: []
+  max_ttl: 1h
+  channel: command            # or mail, or "package.module:factory"
+  channel_options:
+    trust_command_verified: true
+    ask:     [send-notice, --agent, "{agent}", --event-id, "{event_id}", --notice-file, "{notice_file}"]
+    replies: [list-replies, --since-minutes, "{since_minutes}"]
+```
+
+`mail` is for a keeper that runs apart from the agents: it sends the question
+from a mailbox of its own (SMTP) and reads the answers from that mailbox (IMAP,
+opened read-only), so no agent stands between the keeper and the operator.
+
+```yaml
+secret_grants:
+  channel: mail
+  channel_options:
+    address: keeper@example.org        # used by the keeper only
+    operator: operator@example.org
+    password_file: ~/.scitex/security/mail-password   # 0600, owned by the keeper
+    smtp: {host: smtp.example.org, port: 465, security: ssl}   # or 587 / starttls
+    imap: {host: imap.example.org, port: 993}
+    language: en                       # or ja
+    authserv_id: mx.example.org        # optional, see below
+```
+
+A reply is verified when it has exactly one From address (the operator's),
+is addressed to the keeper's mailbox, and names in `In-Reply-To` / `References`
+the Message-ID of a question this keeper sent (a matching subject is not
+enough). That is all mail can show, and it is not proof of who wrote it: a From
+line, a thread reference and an `Authentication-Results` header can all be
+forged. So:
+
+- **The `mail` channel only runs with the `totp` factor.** No setting turns
+  that off; the authenticator code is the proof and mail is the carrier.
+- `Authentication-Results` is ignored unless `authserv_id` names the receiving
+  server and `trust_authentication_results: true` states that this server
+  writes the header itself and strips forged ones. Then any "fail" rejects.
+- Answers are looked up by the Message-IDs of open questions, oldest first;
+  other mail is not read. More than 50 answers to open questions is an error.
+- `serve-grants --dry-run` logs in to both servers.
+
+Standard library only; any IMAP/SMTP provider with TLS. Unencrypted connections
+are refused except to localhost.
+
+`command` hands the decision "which reply is verified" to two programs, so it
+needs `channel_options.trust_command_verified: true` to run at all.
+
+`command` runs two programs. `ask` gets a scitex-notification `notice` (JSON,
+kind NEEDS-YOU, one question; the recommended answer is always "deny") in a
+private temp file that is wiped afterwards. `replies` prints one JSON object
+per line: `{"event_id", "reply_id", "verified", "text"}`; only the JSON value
+`true` verifies, and an unreadable line is an error.

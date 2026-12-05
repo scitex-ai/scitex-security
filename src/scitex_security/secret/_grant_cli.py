@@ -69,7 +69,8 @@ def keeper(agent: Optional[str] = None) -> Callable[..., dict]:
         from ._grant_engine import GrantEngine
 
         channel = channel_for(settings) if settings.channel else None
-        return dispatch(GrantEngine(settings, channel), op, fields, caller)
+        # Its own keeper is also its own administrator.
+        return dispatch(GrantEngine(settings, channel), op, fields, caller, admin=True)
 
     return local
 
@@ -95,6 +96,17 @@ def store_restricted(
     from ._encrypt import encrypt
 
     settings = GrantSettings.load()
+    if settings.recipient_fingerprints:
+        from ._gpg import recipients
+
+        found = {
+            r.fingerprint.upper() for r in recipients(directory=settings.recipients)
+        }
+        if found != set(settings.recipient_fingerprints):
+            raise SecretError(
+                f"the keys in {settings.recipients} are not the pinned ones "
+                "(secret_grants.recipient_fingerprints); refusing to encrypt"
+            )
     op = keeper(agent)
     with tempfile.TemporaryDirectory(prefix="scitex-restricted.") as tmp:
         result = encrypt(
@@ -317,11 +329,28 @@ def retire_cmd(name, agent) -> None:
     "socket's permissions let in).",
 )
 @click.option(
+    "--relay-user",
+    "relay_users",
+    multiple=True,
+    help="Account whose requests come through relay-grants (repeatable; "
+    "also secret_grants.relay_users).",
+)
+@click.option(
+    "--admin-user",
+    "admin_users",
+    multiple=True,
+    help="Account that may store, retire and revoke everything, besides the "
+    "keeper's own and root (repeatable; also secret_grants.admin_users).",
+)
+@click.option(
     "--dry-run",
     is_flag=True,
-    help="Check the settings and the approval channel, then exit.",
+    help="Check the settings and the approval channel (a mail channel logs "
+    "in to its servers), then exit.",
 )
-def serve_cmd(socket_path, socket_mode, allow_uids, dry_run) -> None:
+def serve_cmd(
+    socket_path, socket_mode, allow_uids, relay_users, admin_users, dry_run
+) -> None:
     """Run the grant keeper on a Unix socket (run it as a dedicated account).
 
     The keeper holds the restricted key in its own GNUPGHOME, asks the
@@ -332,7 +361,7 @@ def serve_cmd(socket_path, socket_mode, allow_uids, dry_run) -> None:
     Example:
       $ scitex-security secret serve-grants --socket /run/scitex-grants/keeper.sock
     """
-    from ._grant_broker import serve
+    from ._grant_broker import serve, uids
     from ._grant_channel import channel_for
     from ._grant_engine import GrantEngine
 
@@ -345,7 +374,12 @@ def serve_cmd(socket_path, socket_mode, allow_uids, dry_run) -> None:
             )
         channel = channel_for(settings)
         engine = GrantEngine(settings, channel)
+        relay_uids = uids(tuple(relay_users) + settings.relay_users)
+        admin_uids = uids(tuple(admin_users) + settings.admin_users)
         if dry_run:
+            check = getattr(channel, "check", None)
+            if check is not None:
+                check()
             say(
                 f"ok: socket {path}, state {settings.dir}, store {settings.store}, "
                 f"channel {settings.channel}, {len(settings.allow)} allow pattern(s)"
@@ -359,6 +393,8 @@ def serve_cmd(socket_path, socket_mode, allow_uids, dry_run) -> None:
             path,
             mode=int(socket_mode, 8),
             allowed_uids=set(allow_uids) or None,
+            relay_uids=relay_uids,
+            admin_uids=admin_uids,
             stop=stop,
         )
     except (SecretError, ConfigError, OSError, ValueError) as exc:

@@ -25,7 +25,8 @@ only when EVERY configured factor accepts the same answer.
       travels by mail and is read at the next poll) and one step ahead
       (clock drift). ``totp_max_age: 30s`` gives the strict RFC window.
     * Five wrong codes in ten minutes lock the factor for the rest of
-      those ten minutes.
+      those ten minutes; ten in a day lock it until the operator unlocks it
+      on the keeper (``secret enroll-totp --unlock``), and he is told.
 
 Configured as ``secret_grants.factors`` (default ``[code, totp]``). Any
 other factor is named ``package.module:factory``; the factory is called
@@ -60,6 +61,14 @@ PERIOD_S = 30
 AHEAD_STEPS = 1
 MAX_FAILURES = 5
 FAILURE_WINDOW_S = 600
+#: Wrong codes in 24 hours before the factor stays locked until the operator
+#: unlocks it on the keeper. Without it, guessing could go on for months.
+MAX_FAILURES_PER_DAY = 10
+DAY_S = 86400
+LOCKED = (
+    "the authenticator is locked after too many wrong codes; the operator "
+    "unlocks it on the keeper (secret enroll-totp --unlock)"
+)
 DEFAULT_FACTORS = ("code", "totp")
 
 
@@ -75,6 +84,8 @@ class Verdict:
     ok: bool
     reason: str = ""
     counts: bool = True
+    #: Set when this answer made the factor lock itself: the operator is told.
+    alert: str = ""
 
 
 @runtime_checkable
@@ -170,6 +181,7 @@ class TotpStore:
 
     def _save(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.path.parent, 0o700)  # also when it already existed
         fd, tmp = tempfile.mkstemp(prefix=".totp.", dir=str(self.path.parent))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -187,10 +199,12 @@ class TotpStore:
 
     # enrolment ------------------------------------------------------------
     def state(self) -> str:
-        """``"absent"``, ``"unconfirmed"`` or ``"enrolled"``."""
+        """``"absent"``, ``"unconfirmed"``, ``"locked"`` or ``"enrolled"``."""
         data = self._load()
         if data is None:
             return "absent"
+        if data.get("locked"):
+            return "locked"
         return "enrolled" if data.get("confirmed") else "unconfirmed"
 
     def enroll(
@@ -244,11 +258,11 @@ class TotpStore:
 
     # verification ---------------------------------------------------------
     def _check(self, data: dict, code: str, now: float) -> Verdict:
-        fails: List[float] = [
-            t for t in data.get("failures", []) if t > now - FAILURE_WINDOW_S
-        ]
+        fails: List[float] = [t for t in data.get("failures", []) if t > now - DAY_S]
         data["failures"] = fails
-        if len(fails) >= MAX_FAILURES:
+        if data.get("locked"):
+            return Verdict(False, LOCKED, counts=False)
+        if sum(t > now - FAILURE_WINDOW_S for t in fails) >= MAX_FAILURES:
             return Verdict(
                 False,
                 "authenticator locked after too many wrong codes; try again later",
@@ -269,9 +283,22 @@ class TotpStore:
             data["last_step"] = hit
             return Verdict(True)
         fails.append(now)
+        alert = ""
+        if len(fails) >= MAX_FAILURES_PER_DAY:
+            data["locked"] = True
+            alert = f"{len(fails)} wrong authenticator codes in 24 hours: " + LOCKED
         if hit is not None:
-            return Verdict(False, "authenticator code was already used")
-        return Verdict(False, "wrong or expired authenticator code")
+            return Verdict(False, "authenticator code was already used", alert=alert)
+        return Verdict(False, "wrong or expired authenticator code", alert=alert)
+
+    def unlock(self) -> None:
+        """Lift a lock set by the daily cap (the operator, on the keeper)."""
+        data = self._load()
+        if data is None:
+            raise SecretError("no authenticator is enrolled")
+        data["locked"] = False
+        data["failures"] = []
+        self._save(data)
 
     def verify(self, code: str, now: float) -> Verdict:
         data = self._load()
@@ -294,6 +321,8 @@ class TotpFactor:
         state = self.store.state()
         if state == "enrolled":
             return ""
+        if state == "locked":
+            return LOCKED
         if state == "unconfirmed":
             return (
                 "the authenticator enrolment is not confirmed "

@@ -23,26 +23,33 @@ with IMAP and SMTP over TLS works.
         language: en                       # or ja
         subject: "[scitex-security] NEEDS-YOU: {title}"
         authserv_id: mx.example.org        # optional: who must have judged the mail
-        allow_unauthenticated: false       # see below
+        trust_authentication_results: false   # see below
 
-A reply is ``verified`` only when ALL of these hold:
+A reply is ``verified`` when ALL of these hold:
 
 * it has exactly one From address, the operator's, and is addressed to the
   keeper's mailbox;
 * its ``In-Reply-To`` / ``References`` name the Message-ID of a question
   this keeper sent (kept in ``<state>/mail-sent.json``); a matching
-  subject is not enough;
-* the topmost ``Authentication-Results`` header (written by the receiving
-  server; with ``authserv_id`` set, by that server) says dkim=pass or
-  dmarc=pass, and says "fail" nowhere.
+  subject is not enough.
 
-Some providers record no verdict at all on mail between their own
-mailboxes. ``allow_unauthenticated: true`` then accepts a reply that carries
-NO spf/dkim/dmarc verdict (any "fail" still rejects). Such a reply proves
-little by itself -- a From line is easy to forge -- so the keeper refuses
-this option unless the ``totp`` factor is required as well.
+That is all mail can show, and it is NOT proof of who wrote the reply: a
+From line and a thread reference can be forged, and so can an
+``Authentication-Results`` header on a provider that neither writes its
+own nor removes the sender's. This channel is therefore only usable
+together with the ``totp`` approval factor: the keeper refuses to start it
+otherwise (``channel_for``), whatever the other settings say. The
+authenticator code is the proof; mail is the carrier.
 
-Answers to anything else are not reported at all. The mailbox is opened
+``Authentication-Results`` is ignored unless ``authserv_id`` names the
+receiving server AND ``trust_authentication_results: true`` states that
+this server writes the header itself and strips forged ones. Then the
+topmost header must come from that server, contain no "fail" at all, and
+show dkim=pass or dmarc=pass.
+
+Answers are looked up by the Message-IDs of the keeper's own open
+questions, oldest first; other mail is never read. More than 50 answers to
+open questions is an error, not a truncation. The mailbox is opened
 read-only and fetched with ``BODY.PEEK``: no flag changes, nothing is
 moved or deleted. The password is read from ``password_file`` at each use
 and never logged.
@@ -182,6 +189,10 @@ def plain_text(message) -> str:
 class MailChannel:
     """Ask by SMTP, read answers by IMAP, from the keeper's own mailbox."""
 
+    #: Mail cannot prove who answered; the engine refuses this channel
+    #: without the authenticator factor.
+    requires_factors = ("totp",)
+
     def __init__(self, options: Mapping):
         self.address = _need(options, "address").lower()
         self.operator = _need(options, "operator").lower()
@@ -198,7 +209,12 @@ class MailChannel:
             options.get("subject") or "[scitex-security] NEEDS-YOU: {title}"
         )
         self.authserv_id = str(options.get("authserv_id") or "").lower()
-        self.allow_unauthenticated = options.get("allow_unauthenticated") is True
+        self.trust_results = options.get("trust_authentication_results") is True
+        if self.trust_results and not self.authserv_id:
+            raise ChannelError(
+                "channel_options.trust_authentication_results needs authserv_id: "
+                "name the server whose verdict is trusted"
+            )
         self.sent_path = Path(_need(options, "state_dir")) / "mail-sent.json"
         self.timeout = float(options.get("timeout", 60.0))
 
@@ -222,6 +238,7 @@ class MailChannel:
 
     # ------------------------------------------------------------ sent index
     def _sent(self) -> dict:
+        """Message-ID -> {"event": ..., "at": epoch} of questions we sent."""
         try:
             return json.loads(self.sent_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -231,7 +248,7 @@ class MailChannel:
 
     def _remember(self, message_id: str, event_id: str) -> None:
         sent = self._sent()
-        sent[message_id] = event_id
+        sent[message_id] = {"event": event_id, "at": time.time()}
         for old in list(sent)[: max(0, len(sent) - MAX_SENT)]:
             del sent[old]
         tmp = self.sent_path.with_name(self.sent_path.name + ".tmp")
@@ -240,55 +257,81 @@ class MailChannel:
             json.dump(sent, fh)
         os.replace(tmp, self.sent_path)
 
-    # ------------------------------------------------------------------- ask
-    def ask(self, ask: Ask) -> None:
-        title, body = compose(ask, self.language)
+    # ------------------------------------------------------------------ smtp
+    def _smtp(self):
+        """A logged-in SMTP connection (TLS checked against the system CAs)."""
+        host, port, security = self.smtp
+        password = self._password()
+        if security == "ssl":
+            client = smtplib.SMTP_SSL(
+                host, port, timeout=self.timeout, context=ssl.create_default_context()
+            )
+        else:
+            client = smtplib.SMTP(host, port, timeout=self.timeout)
+        try:
+            if security == "starttls":
+                client.starttls(context=ssl.create_default_context())
+            client.login(self.username, password)
+        except BaseException:
+            client.close()
+            raise
+        return client
+
+    def _send(self, subject: str, body: str, what: str) -> str:
         message = EmailMessage()
         message["From"] = self.address
         message["To"] = self.operator
-        message["Subject"] = self.subject.format(title=title, agent=ask.agent)
+        message["Subject"] = subject
         message["Date"] = email.utils.formatdate(localtime=False)
         message_id = email.utils.make_msgid(domain=self.address.rsplit("@", 1)[-1])
         message["Message-ID"] = message_id
         message["Auto-Submitted"] = "auto-generated"
         message.set_content(body)
-        password = self._password()
-        host, port, security = self.smtp
         try:
-            if security == "ssl":
-                client = smtplib.SMTP_SSL(
-                    host,
-                    port,
-                    timeout=self.timeout,
-                    context=ssl.create_default_context(),
-                )
-            else:
-                client = smtplib.SMTP(host, port, timeout=self.timeout)
-            with client:
-                if security == "starttls":
-                    client.starttls(context=ssl.create_default_context())
-                client.login(self.username, password)
+            with self._smtp() as client:
                 refused = client.send_message(message)
         except (smtplib.SMTPException, OSError) as exc:
             raise ChannelError(
-                f"mail channel: the question was not sent ({type(exc).__name__})"
+                f"mail channel: the {what} was not sent ({type(exc).__name__})"
             ) from None
         if refused:
             raise ChannelError(
                 "mail channel: the server refused the operator's address"
             )
+        return message_id
+
+    # ------------------------------------------------------------------- ask
+    def ask(self, ask: Ask) -> None:
+        title, body = compose(ask, self.language)
+        subject = self.subject.format(title=title, agent=ask.agent)
+        message_id = self._send(subject, body, "question")
         # Recorded only after the server took it: the id is what makes a
         # later reply count.
         self._remember(message_id, ask.event_id)
 
+    def alert(self, text: str) -> None:
+        """Tell the operator something he must know (a locked factor)."""
+        self._send(f"[scitex-security] ALERT: {text[:120]}", text + "\n", "alert")
+
+    def check(self) -> None:
+        """Log in to both servers (and out again), so wrong settings or a
+        wrong password show before a request depends on them."""
+        try:
+            self._smtp().quit()
+        except (smtplib.SMTPException, OSError) as exc:
+            raise ChannelError(
+                f"mail channel: SMTP login failed ({type(exc).__name__})"
+            ) from None
+        self._imap_do(lambda client, validity: None)
+
     # --------------------------------------------------------------- replies
-    def _judge(self, message, sent: Mapping[str, str]) -> "Optional[tuple[str, bool]]":
+    def _judge(self, message, sent: Mapping) -> "Optional[tuple[str, bool]]":
         """(event id, verified) for a message that answers one of our
         questions; None for anything else."""
         refs = _MSGID.findall(
             " ".join(str(message.get(h, "")) for h in ("In-Reply-To", "References"))
         )
-        event = next((sent[r] for r in reversed(refs) if r in sent), None)
+        event = next((sent[r]["event"] for r in reversed(refs) if r in sent), None)
         if event is None:
             return None
         senders = {
@@ -302,32 +345,26 @@ class MailChannel:
             for _, a in email.utils.getaddresses(message.get_all(h, []))
             if a
         }
-        results = message.get_all("Authentication-Results", [])
-        top = str(results[0]) if results else ""
-        verdicts = {
-            m.group(1).lower(): m.group(2).lower() for m in _VERDICT.finditer(top)
-        }
-        judged_by = top.split(";", 1)[0].strip().lower()
-        verified = (
-            senders == {self.operator}
-            and self.address in to
-            and (not self.authserv_id or judged_by.split()[:1] == [self.authserv_id])
-            and "fail" not in verdicts.values()
-            and (
-                "pass" in (verdicts.get("dkim"), verdicts.get("dmarc"))
-                or (self.allow_unauthenticated and not verdicts)
+        verified = senders == {self.operator} and self.address in to
+        if verified and self.trust_results:
+            # Only where the operator has said the named server writes this
+            # header itself and removes any the sender wrote.
+            results = message.get_all("Authentication-Results", [])
+            top = str(results[0]) if results else ""
+            verdicts = [
+                (m.group(1).lower(), m.group(2).lower()) for m in _VERDICT.finditer(top)
+            ]
+            verified = (
+                top.split(";", 1)[0].strip().lower().split()[:1] == [self.authserv_id]
+                and all(v != "fail" for _, v in verdicts)
+                and any(k in ("dkim", "dmarc") and v == "pass" for k, v in verdicts)
             )
-        )
         return event, verified
 
-    def replies(self, since: float) -> List[Reply]:
-        sent = self._sent()
-        if not sent:
-            return []
+    def _imap_do(self, work):
+        """Run ``work(client, uidvalidity)`` on the read-only INBOX."""
         password = self._password()
         host, port, security = self.imap
-        day = time.strftime("%d-%b-%Y", time.gmtime(since - 86400))
-        out: List[Reply] = []
         try:
             if security == "none":
                 client = imaplib.IMAP4(host, port, timeout=self.timeout)
@@ -344,38 +381,7 @@ class MailChannel:
                 if status != "OK":
                     raise ChannelError("mail channel: cannot open INBOX")
                 validity = (client.response("UIDVALIDITY")[1] or [b"0"])[0] or b"0"
-                status, data = client.uid(
-                    "SEARCH", None, "SINCE", day, "FROM", f'"{self.operator}"'
-                )
-                if status != "OK":
-                    raise ChannelError("mail channel: the mailbox search failed")
-                uids = sorted(int(u) for u in (data[0] or b"").split())[-MAX_MESSAGES:]
-                for uid in uids:  # oldest first
-                    status, parts = client.uid("FETCH", str(uid), "(RFC822.SIZE)")
-                    head = b" ".join(p for p in parts if isinstance(p, bytes))
-                    size = re.search(rb"RFC822\.SIZE (\d+)", head)
-                    if (
-                        status != "OK"
-                        or not size
-                        or int(size.group(1)) > MAX_MESSAGE_BYTES
-                    ):
-                        continue
-                    status, parts = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
-                    raw = next((p[1] for p in parts if isinstance(p, tuple)), None)
-                    if status != "OK" or raw is None:
-                        continue
-                    message = email.message_from_bytes(raw, policy=email.policy.default)
-                    judged = self._judge(message, sent)
-                    if judged is None:
-                        continue
-                    out.append(
-                        Reply(
-                            event_id=judged[0],
-                            reply_id=f"imap:{validity.decode()}:{uid}",
-                            verified=judged[1],
-                            text=plain_text(message),
-                        )
-                    )
+                return work(client, validity.decode())
             finally:
                 try:
                     client.logout()
@@ -385,7 +391,61 @@ class MailChannel:
             raise ChannelError(
                 f"mail channel: the mailbox could not be read ({type(exc).__name__})"
             ) from None
-        return out
+
+    def replies(self, since: float) -> List[Reply]:
+        sent = self._sent()
+        # Only questions that can still be open: those sent since ``since``
+        # (with a day of slack for clocks).
+        asked = [mid for mid, row in sent.items() if row["at"] >= since - 86400]
+        if not asked:
+            return []
+
+        def work(client, validity: str) -> List[Reply]:
+            # Look for answers to OUR Message-IDs, not for mail "from the
+            # operator": a flood of other mail under his name cannot push
+            # the real answer out of view.
+            uids = set()
+            for mid in asked:
+                for header in ("In-Reply-To", "References"):
+                    status, data = client.uid(
+                        "SEARCH", None, "HEADER", header, f'"{mid}"'
+                    )
+                    if status != "OK":
+                        raise ChannelError("mail channel: the mailbox search failed")
+                    uids.update(int(u) for u in (data[0] or b"").split())
+            if len(uids) > MAX_MESSAGES:
+                # Nothing is silently dropped: too many answers to one
+                # question is itself the signal.
+                raise ChannelError(
+                    f"mail channel: {len(uids)} answers to open questions "
+                    f"(more than {MAX_MESSAGES}); refusing to pick among them"
+                )
+            out: List[Reply] = []
+            for uid in sorted(uids):  # oldest first
+                status, parts = client.uid("FETCH", str(uid), "(RFC822.SIZE)")
+                head = b" ".join(p for p in parts if isinstance(p, bytes))
+                size = re.search(rb"RFC822\.SIZE (\d+)", head)
+                if status != "OK" or not size or int(size.group(1)) > MAX_MESSAGE_BYTES:
+                    continue
+                status, parts = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
+                raw = next((p[1] for p in parts if isinstance(p, tuple)), None)
+                if status != "OK" or raw is None:
+                    continue
+                message = email.message_from_bytes(raw, policy=email.policy.default)
+                judged = self._judge(message, sent)
+                if judged is None:
+                    continue
+                out.append(
+                    Reply(
+                        event_id=judged[0],
+                        reply_id=f"imap:{validity}:{uid}",
+                        verified=judged[1],
+                        text=plain_text(message),
+                    )
+                )
+            return out
+
+        return self._imap_do(work)
 
 
 __all__ = ["MailChannel", "compose", "plain_text"]

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import shutil
 import socket
 import subprocess
@@ -20,87 +21,16 @@ from pathlib import Path
 
 import pytest
 from _grant_fixtures import (  # noqa: F401
+    CALLER,
     SECRET,
     ge,
     refusal_text,
 )
+from _grant_keeper_fixtures import keeper, start_keeper  # noqa: F401
 
 from scitex_security.secret._grant_broker import call
 
 REASON = "rotate the dummy record"
-
-
-class Keeper:
-    def __init__(self, ge, *extra):
-        self.ge = ge
-        # A Unix socket path is limited to ~108 bytes; pytest's tmp_path can
-        # be longer than that, so the socket gets a short directory of its own.
-        self.sockdir = Path(tempfile.mkdtemp(prefix="sg-", dir="/tmp"))
-        self.sock = self.sockdir / "k.sock"
-        self.log = open(ge.root / "keeper.log", "wb")
-        self.proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "scitex_security",
-                "secret",
-                "serve-grants",
-                "--socket",
-                str(self.sock),
-                *extra,
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=self.log,
-            env=ge.env(ge.keeper_home, agent="keeper"),
-            cwd=str(ge.root),
-        )
-        deadline = time.monotonic() + 30
-        while not self.sock.exists():
-            if self.proc.poll() is not None or time.monotonic() > deadline:
-                self.stop()
-                log = (ge.root / "keeper.log").read_text(errors="replace")
-                raise RuntimeError(f"keeper did not start: {log[-400:]}")
-            time.sleep(0.05)
-        self.agent_env = ge.env(ge.agent_home, agent="agent-a", socket=self.sock)
-
-    def agent(self, *args, data: bytes = b"", agent: str = "agent-a"):
-        env = dict(self.agent_env, SCITEX_SECURITY_AGENT_ID=agent)
-        return self.ge.cli(*args, env=env, data=data)
-
-    def store(self, name="tmp-token.gpg", *extra):
-        return self.agent("encrypt", "--restricted", "-t", name, *extra, data=SECRET)
-
-    def approve(self, index: int = 0) -> None:
-        notice = self.ge.asked()[index]
-        self.ge.answer(notice, f"OK {self.ge.code_in(notice)}")
-
-    def stop(self) -> None:
-        self.proc.terminate()
-        try:
-            self.proc.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-        self.log.close()
-        shutil.rmtree(self.sockdir, ignore_errors=True)
-
-
-@pytest.fixture
-def start_keeper(ge):
-    started = []
-
-    def start(*extra) -> Keeper:
-        started.append(Keeper(ge, *extra))
-        return started[-1]
-
-    yield start
-    for k in started:
-        k.stop()
-
-
-@pytest.fixture
-def keeper(start_keeper):
-    return start_keeper()
 
 
 def test_an_agent_reads_the_secret_only_between_the_ok_and_nothing_before(keeper):
@@ -227,7 +157,7 @@ def test_a_ciphertext_the_keeper_cannot_open_is_not_stored(keeper):
     # Assert
     assert (
         r.returncode,
-        "the keeper cannot open this ciphertext" in r.stderr.decode(),
+        "not encrypted to exactly the pinned keys" in r.stderr.decode(),
         (keeper.ge.store / "tmp-token.gpg").exists(),
     ) == (1, True, False)
 
@@ -351,61 +281,6 @@ def test_with_no_keeper_running_the_client_says_so_and_prints_nothing(ge):
         1,
         b"",
         True,
-    )
-
-
-def _relay_env(keeper, sock=None) -> dict:
-    """A client on "another host": no socket, only a relay command (here the
-    real forced command, run directly instead of through ssh)."""
-    env = keeper.ge.env(keeper.ge.agent_home, agent="agent-a")
-    env["SCITEX_SECURITY_GRANTS_RELAY"] = (
-        f"{sys.executable} -m scitex_security secret relay-grants "
-        f"--socket {sock or keeper.sock}"
-    )
-    return env
-
-
-def test_a_client_on_another_host_works_through_the_relay_command(keeper):
-    # Arrange
-    env = _relay_env(keeper)
-    keeper.store()
-    asked = keeper.ge.cli("request", "tmp-token", "--reason", REASON, env=env)
-    keeper.approve()
-    # Act
-    status = json.loads(keeper.ge.cli("grant-status", "--json", env=env).stdout)
-    got = keeper.ge.cli("read-granted", "tmp-token", env=env)
-    # Assert
-    assert (
-        asked.returncode,
-        "its own keeper" in asked.stderr.decode(),
-        status[0]["state"],
-        (got.returncode, got.stdout),
-    ) == (0, False, "approved", (0, SECRET))
-
-
-def test_a_relay_that_cannot_reach_the_keeper_refuses_in_the_protocol(keeper):
-    # Arrange
-    env = _relay_env(keeper, sock=keeper.sockdir / "nobody.sock")
-    # Act
-    r = keeper.ge.cli("read-granted", "tmp-token", env=env)
-    # Assert
-    assert (
-        r.returncode,
-        r.stdout,
-        "cannot reach the keeper at" in r.stderr.decode(),
-    ) == (1, b"", True)
-
-
-def test_the_relay_passes_refusals_through_unchanged(keeper):
-    # Arrange
-    env = _relay_env(keeper)
-    # Act
-    r = keeper.ge.cli("request", "prod-token", "--reason", REASON, env=env)
-    # Assert
-    assert (r.returncode, r.stdout, r.stderr.decode().splitlines()[0]) == (
-        1,
-        b"",
-        "request refused: 'prod-token.gpg' is not on the requestable list",
     )
 
 

@@ -298,12 +298,22 @@ def channel_for(settings) -> ApprovalChannel:
     """The channel of ``settings``; it also learns the state directory
     (``state_dir``), where a channel may keep what it must remember."""
     options = dict(settings.channel_options, state_dir=str(settings.dir))
-    if options.get("allow_unauthenticated") and "totp" not in settings.factors:
-        # Mail nobody authenticated may only carry an answer that proves
-        # itself some other way.
+    if settings.channel == "mail" and "totp" not in settings.factors:
+        # Mail cannot prove who answered (see _grant_mail); no setting
+        # turns this off.
         raise ChannelError(
-            "channel_options.allow_unauthenticated needs the 'totp' approval "
-            "factor (secret_grants.factors)"
+            "the mail channel needs the 'totp' approval factor "
+            "(secret_grants.factors): mail alone proves nothing"
+        )
+    if (
+        settings.channel == "command"
+        and options.get("trust_command_verified") is not True
+    ):
+        # The two programs decide what counts as verified.
+        raise ChannelError(
+            "the command channel trusts its programs to say which reply is "
+            "verified: set channel_options.trust_command_verified: true to "
+            "accept that, or use the mail channel"
         )
     return load_channel(settings.channel, options)
 

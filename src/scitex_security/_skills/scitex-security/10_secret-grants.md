@@ -30,20 +30,40 @@ scitex-security secret retire dns-admin        # close grants, move the cipherte
 | `approved` | a verified reply whose first line satisfies every approval factor: by default `OK <code> <authenticator code>` | TTL (starts at approval), revoke |
 | `denied` | a verified `NO`, or 3 wrong codes | final |
 | `expired` | not answered in time, or TTL over | final |
-| `revoked` | `revoke` / `retire` (anyone who can reach the keeper) | final |
+| `revoked` | `revoke` (a caller's own grants; an administrator, anyone's), `retire`, or the stored secret changed after the request | final |
 | `failed` | the question could not be sent | final |
 
-`read-granted` works only for the Unix user and agent name that asked, while
-the grant is `approved`. It prints to a pipe only (a terminal is refused
-unless `--force-tty`) and has no file output: a copy on disk would outlive
-the grant.
+`read-granted` works only for the caller identity that asked (below), while
+the grant is `approved`, for the content that was stored when it was asked, and
+by default once (`max_reads: 1`; `0` = until it expires). It prints to a pipe
+only (a terminal is refused unless `--force-tty`) and has no file output: a
+copy on disk would outlive the grant. The keeper decrypts into memory, never
+into a file.
+
+## Who a caller is
+
+Never what the request says. The keeper takes it from the transport:
+
+| Caller | Identity the grant is bound to | May do |
+|---|---|---|
+| through the relay | the `--client NAME` of the forced command, i.e. the SSH key the keeper's administrator installed | request, grant-status (own), read-granted, revoke (own) |
+| a local user on the keeper host | its Unix user (from the kernel) | the same |
+| administrator: the keeper's own account, root, `admin_users` | its Unix user | also: see and revoke everyone's grants, `encrypt --restricted` (store, `--replace`), `retire` |
+
+The `agent` name in a request is a label the caller chose. It tells requests
+apart and is shown to the operator; access is never decided on it.
 
 ## Limits (each refusal is audited)
 
 - Nothing is requestable until its name matches `allow`; `deny` wins.
 - `max_ttl` (default 1h; never above 24h), `default_ttl` 30m.
-- `max_pending` 3 open questions and `max_requests_per_hour` 5 per Unix user;
-  one live grant per caller and secret.
+- `max_pending` 1 open question keeper-wide (the authenticator code is not tied
+  to one request, so two open questions would let an answer be moved between
+  them); `max_pending_per_client` 1; `max_requests_per_hour` 5 per client; one
+  live grant per caller and secret.
+- A stored ciphertext must be encrypted to exactly the pinned keys
+  (`recipient_fingerprints`, else the keeper's own key directory): one recipient
+  more or fewer is refused.
 - The reason is one line of 10 to 160 characters without control characters.
   The operator sees it marked as the agent's words.
 
@@ -70,88 +90,15 @@ scitex-security secret enroll-totp --confirm 123456 # activates it with one code
   and is read at the next poll) and one step ahead. `totp_max_age: 30s` gives
   the strict RFC window.
 - Five wrong authenticator codes in ten minutes lock the factor for that time.
-- With `factors: [code]` the mailed code alone approves: only as strong as the
-  operator's mailbox.
+  Ten in 24 hours lock it until the operator runs `secret enroll-totp --unlock`
+  on the keeper; the channel tells him when that happens.
+- With `factors: [code]` the code in the question alone approves. The `mail`
+  channel refuses to run that way.
 
-## Keeper
+## Keeper, relay and approval channels
 
-```bash
-scitex-security secret serve-grants --socket /run/scitex-grants/keeper.sock [--allow-uid N] [--dry-run]
-```
-
-Run it as a dedicated, locked account whose `GNUPGHOME` alone holds the
-restricted key. Clients reach it through the socket
-(`$SCITEX_SECURITY_GRANTS_SOCKET` or `secret_grants.socket`); the keeper takes
-the caller's Unix user and process id from the kernel, never from the message.
-The agent name is the caller's own claim inside that Unix user.
-
-A keeper on another host is reached through a relay command. On the keeper
-host, a login without a shell gets `scitex-security secret relay-grants
---socket PATH` as its SSH forced command; it carries one request line to the
-socket and returns one answer line, and takes nothing else from the client.
-Clients set `secret_grants.relay` (or `$SCITEX_SECURITY_GRANTS_RELAY`), for
-example `[ssh, -T, grants-client@keeper-host]`.
-
-With neither a socket nor a relay configured the calling process is its own
-keeper. That is bookkeeping (ask, record, expire), not a barrier: the caller
-holds the key, and the authenticator secret with it.
-
-## Approval channels
-
-The keeper acts only on a reply the channel marks `verified`, and only on its
-first line. A channel has two operations (contract version 1):
-
-| Operation | Meaning |
-|---|---|
-| `ask(Ask)` | put the question in front of the operator; raise on failure |
-| `replies(since)` | return `Reply(event_id, reply_id, verified, text)`; `verified` only when the channel itself established that the operator answered this very question |
-
-```yaml
-# ~/.scitex/security/config.yaml (the keeper's)
-secret_grants:
-  allow: ["tmp-*", "dns-admin"]
-  deny: []
-  max_ttl: 1h
-  channel: command            # or "package.module:factory"
-  channel_options:
-    ask:     [send-notice, --agent, "{agent}", --event-id, "{event_id}", --notice-file, "{notice_file}"]
-    replies: [list-replies, --since-minutes, "{since_minutes}"]
-```
-
-`mail` is for a keeper that runs apart from the agents: it sends the question
-from a mailbox of its own (SMTP) and reads the answers from that mailbox (IMAP,
-opened read-only), so no agent stands between the keeper and the operator.
-
-```yaml
-secret_grants:
-  channel: mail
-  channel_options:
-    address: keeper@example.org        # used by the keeper only
-    operator: operator@example.org
-    password_file: ~/.scitex/security/mail-password   # 0600, owned by the keeper
-    smtp: {host: smtp.example.org, port: 465, security: ssl}   # or 587 / starttls
-    imap: {host: imap.example.org, port: 993}
-    language: en                       # or ja
-    authserv_id: mx.example.org        # optional
-```
-
-A reply is verified only when it has exactly one From address (the
-operator's), is addressed to the keeper's mailbox, names in `In-Reply-To` /
-`References` the Message-ID of a question this keeper sent (a matching subject
-is not enough), and the topmost `Authentication-Results` header says dkim=pass
-or dmarc=pass and "fail" nowhere. Standard library only; any IMAP/SMTP provider
-with TLS. Unencrypted connections are refused except to localhost.
-
-Some providers record no verdict on mail between their own mailboxes.
-`allow_unauthenticated: true` accepts a reply with no spf/dkim/dmarc verdict at
-all (a "fail" still rejects). The keeper refuses that option unless the `totp`
-factor is required, because such a reply proves nothing by itself.
-
-`command` runs two programs. `ask` gets a scitex-notification `notice` (JSON,
-kind NEEDS-YOU, one question; the recommended answer is always "deny") in a
-private temp file that is wiped afterwards. `replies` prints one JSON object
-per line: `{"event_id", "reply_id", "verified", "text"}`; only the JSON value
-`true` verifies, and an unreadable line is an error.
+Running the keeper, the relay for other hosts, and how the operator is asked
+(`mail`, `command`, plug-ins): [11_secret-grant-keeper.md](11_secret-grant-keeper.md).
 
 ## Audit
 

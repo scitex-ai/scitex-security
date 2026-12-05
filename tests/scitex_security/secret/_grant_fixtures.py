@@ -65,8 +65,12 @@ class FakeChannel:
     def __init__(self, fail: bool = False):
         self.asked: list = []
         self.inbox: list = []
+        self.alerts: list = []
         self.fail = fail
         self._n = 0
+
+    def alert(self, text: str) -> None:
+        self.alerts.append(text)
 
     def ask(self, ask: Ask) -> None:
         if self.fail:
@@ -138,6 +142,11 @@ class GrantEnv:
             deny=("tmp-forbidden*",),
             poll_interval_s=0,
             factors=("code",),
+            # The defaults are one open question, one read; most tests here
+            # are about something else and say so when they are not.
+            max_pending=3,
+            max_pending_per_client=3,
+            max_reads=0,
         )
 
     # config / env ---------------------------------------------------------
@@ -147,8 +156,12 @@ class GrantEnv:
             "deny": ["tmp-forbidden*"],
             "poll_interval": 0,
             "factors": ["code"],
+            "max_pending": 3,
+            "max_pending_per_client": 3,
+            "max_reads": 0,
             "channel": "command",
             "channel_options": {
+                "trust_command_verified": True,
                 "ask": [
                     sys.executable,
                     str(CHANNEL_CMD),
@@ -233,6 +246,9 @@ class GrantEnv:
 CALLER = Caller("agent-a", os.getuid(), os.getpid(), "dummy-host")
 OTHER_AGENT = Caller("agent-b", os.getuid(), os.getpid(), "dummy-host")
 OTHER_UID = Caller("agent-a", os.getuid() + 1, 1, "dummy-host")
+#: The same agent name, asked through two different relay clients.
+HOST_A = Caller("agent-a", os.getuid(), os.getpid(), "host-a", client="host-a")
+HOST_B = Caller("agent-a", os.getuid(), os.getpid(), "host-b", client="host-b")
 
 
 @pytest.fixture
