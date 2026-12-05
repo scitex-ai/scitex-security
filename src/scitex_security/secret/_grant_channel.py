@@ -20,7 +20,10 @@ A channel is a plug-in with two operations (contract version 1):
     failure). Text that merely quotes a code is not verification.
 
 The keeper only acts on verified replies, and only on their first line:
-``OK <code>`` approves, ``NO`` denies.
+``OK <code>`` (plus whatever the configured approval factors ask for, e.g.
+``OK <code> <authenticator code>``) approves, ``NO`` denies. Return replies
+oldest first: where two answers carry the same authenticator code, the one
+that arrived first is the one that counts.
 
 Built in: ``command`` runs two configured programs, so the keeper needs no
 mail library and no credentials of its own::
@@ -77,6 +80,8 @@ class Ask:
     ttl_s: int
     code: str
     answer_within_s: int
+    #: Names of the factors the answer must satisfy (``_grant_factor``).
+    factors: tuple = ("code",)
 
 
 @dataclass(frozen=True)
@@ -106,6 +111,13 @@ def notice_data(ask: Ask) -> dict:
     stem = ask.name[:-4] if ask.name.endswith(".gpg") else ask.name
     ttl = format_ttl(ask.ttl_s)
     code = show_code(ask.code)
+    if "totp" in ask.factors:
+        approve = (
+            f'approve: reply "OK {code} 000000" (first line; '
+            "000000 = the code your authenticator app shows now)"
+        )
+    else:
+        approve = f'approve: reply "OK {code}" (first line of your reply)'
     return {
         "kind": "NEEDS-YOU",
         "title": f"secret {stem} for {ask.agent}, {ttl}?",
@@ -113,7 +125,7 @@ def notice_data(ask: Ask) -> dict:
             {
                 "text": f"Release secret '{stem}' to agent {ask.agent} for {ttl}?",
                 "options": [
-                    f'approve: reply "OK {code}" (first line of your reply)',
+                    approve,
                     'deny: reply "NO", or do not answer',
                 ],
                 "recommend": "B",

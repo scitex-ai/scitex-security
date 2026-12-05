@@ -20,6 +20,9 @@ Rules the keeper enforces (each refusal is audited):
 * only a VERIFIED reply (see ``_grant_channel``) to this grant's own
   question counts, each reply is used once, and the code is one-time: it
   belongs to one grant and only moves it out of ``pending``;
+* the answer must satisfy every approval factor (``_grant_factor``: by
+  default the code AND a code from the operator's authenticator app), and
+  a request is refused while a factor is not ready;
 * the clock starts at approval; a release needs an approved, unexpired
   grant held by the same Unix user and agent name that asked.
 
@@ -30,13 +33,13 @@ run in the caller's own process it is bookkeeping, not a barrier.
 
 from __future__ import annotations
 
-import re
 import time
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Sequence
 
 from ._common import SecretError
 from ._grant_channel import EVENT_PREFIX, ApprovalChannel, Ask, ChannelError
+from ._grant_factor import ApprovalFactor, load_factors, parse_decision
 from ._grant_model import (
     APPROVED,
     DENIED,
@@ -59,28 +62,6 @@ from ._grant_model import (
     secret_name,
 )
 
-_APPROVE_RE = re.compile(
-    r"^(?:\d+\s+)?OK\b[\s:]*(?:([A-Za-z0-9]{4})[\s-]?([A-Za-z0-9]{4})\b)?",
-    re.IGNORECASE,
-)
-_DENY_RE = re.compile(r"^(?:NO|DENY)\b|^1\s+B\b", re.IGNORECASE)
-
-
-def parse_decision(text: str) -> "tuple[str, str]":
-    """``("approve", code)``, ``("deny", "")`` or ``("", "")``.
-
-    Only the first non-empty line counts, so nothing quoted below it (the
-    original question, with its code) can approve by itself.
-    """
-    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    first = first.strip("\"'` ")
-    if _DENY_RE.match(first):
-        return "deny", ""
-    m = _APPROVE_RE.match(first)
-    if m:
-        return "approve", (m.group(1) or "") + (m.group(2) or "")
-    return "", ""
-
 
 class GrantEngine:
     """Keeps the grants of one state directory.
@@ -91,6 +72,8 @@ class GrantEngine:
     channel : ApprovalChannel, optional
         Needed by :meth:`request` and :meth:`poll`.
     clock : callable returning epoch seconds
+    factors : sequence of ApprovalFactor, optional
+        What an answer must prove; default: ``settings.factors``.
     """
 
     def __init__(
@@ -98,11 +81,13 @@ class GrantEngine:
         settings: GrantSettings,
         channel: Optional[ApprovalChannel] = None,
         clock: Callable[[], float] = time.time,
+        factors: Optional[Sequence[ApprovalFactor]] = None,
     ):
         self.settings = settings
         self.channel = channel
         self.clock = clock
         self.state = GrantState(settings.dir)
+        self.factors = list(factors) if factors is not None else load_factors(settings)
 
     # ------------------------------------------------------------ internals
     def _close(self, grant: Grant, state: str, why: str, now: float, **detail) -> None:
@@ -187,6 +172,15 @@ class GrantEngine:
                     f"{self.settings.max_pending} requests are already waiting "
                     "for the operator",
                 )
+            for factor in self.factors:
+                if factor.unready():
+                    raise self._refuse(
+                        now,
+                        caller,
+                        name,
+                        f"approval factor '{factor.name}' is not ready: "
+                        f"{factor.unready()}",
+                    )
             recent = sum(g.created_at > now - 3600 for g in mine)
             if recent >= self.settings.max_requests_per_hour:
                 raise self._refuse(
@@ -235,6 +229,7 @@ class GrantEngine:
                         ttl_s=ttl_s,
                         code=code,
                         answer_within_s=self.settings.approval_window_s,
+                        factors=tuple(f.name for f in self.factors),
                     )
                 )
             except Exception as exc:  # a plug-in may raise anything
@@ -283,7 +278,7 @@ class GrantEngine:
                 if reply.reply_id in grant.seen_replies:
                     continue
                 grant.seen_replies.append(reply.reply_id)
-                verdict, code = parse_decision(reply.text)
+                verdict, code, totp_code = parse_decision(reply.text)
                 if not reply.verified:
                     self.state.save(grant)
                     self.state.audit(
@@ -302,30 +297,30 @@ class GrantEngine:
                         now,
                         reply_id=reply.reply_id,
                     )
-                elif verdict == "approve" and grant.code_matches(code):
-                    grant.state = APPROVED
-                    grant.approved_at = now
-                    grant.expires_at = now + grant.ttl_s
-                    self.state.save(grant)
-                    self.state.audit(
-                        "approved",
-                        now,
-                        grant=grant,
-                        reply_id=reply.reply_id,
-                        expires_at_epoch=int(grant.expires_at),
-                    )
                 elif verdict == "approve":
-                    grant.bad_codes += 1
+                    # Every factor sees the answer, even after one refused: a
+                    # factor that uses up what it is shown must do so here too.
+                    proof = {"code": code, "totp": totp_code}
+                    seen = [(f.name, f.verify(grant, proof, now)) for f in self.factors]
+                    refused = [(n, v) for n, v in seen if not v.ok]
+                    if not refused:
+                        grant.state = APPROVED
+                        grant.approved_at = now
+                        grant.expires_at = now + grant.ttl_s
+                    elif any(v.counts for _, v in refused):
+                        grant.bad_codes += 1
                     self.state.save(grant)
                     self.state.audit(
-                        "reply-ignored",
+                        "reply-ignored" if refused else "approved",
                         now,
                         grant=grant,
                         reply_id=reply.reply_id,
-                        reason="wrong code",
-                        bad_codes=grant.bad_codes,
+                        factors=[n for n, _ in seen],
+                        reason="; ".join(f"{n}: {v.reason}" for n, v in refused)
+                        or None,
+                        bad_codes=grant.bad_codes or None,
                     )
-                    if grant.bad_codes >= MAX_BAD_CODES:
+                    if refused and grant.bad_codes >= MAX_BAD_CODES:
                         self._close(grant, DENIED, "too many wrong codes", now)
                 else:
                     self.state.save(grant)
@@ -461,6 +456,6 @@ class GrantEngine:
             return hits
 
 
-__all__ = ["GrantEngine", "parse_decision"]
+__all__ = ["GrantEngine", "parse_decision"]  # parse_decision: re-exported
 
 # EOF

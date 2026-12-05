@@ -56,6 +56,12 @@ def keeper(agent: Optional[str] = None) -> Callable[..., dict]:
         return lambda op, **fields: call(
             settings.socket, dict(fields, op=op, agent=caller.agent)
         )
+    if settings.relay:
+        from ._grant_broker import call_relay
+
+        return lambda op, **fields: call_relay(
+            settings.relay, dict(fields, op=op, agent=caller.agent)
+        )
 
     def local(op: str, **fields) -> dict:
         from ._grant_broker import dispatch
@@ -139,7 +145,8 @@ def request_cmd(name, reason, ttl, agent, as_json) -> None:
     """
     try:
         result = keeper(agent)("request", name=name, reason=reason, ttl=ttl)
-        if GrantSettings.load().socket is None:
+        where = GrantSettings.load()
+        if where.socket is None and not where.relay:
             warn(
                 "no keeper socket is configured: this process is its own keeper. "
                 "The grant is recorded and expires, but nothing stops this "
@@ -372,6 +379,9 @@ def register(group: click.Group) -> None:
         serve_cmd,
     ):
         group.add_command(command)
+    from ._grant_keeper_cli import register as register_keeper
+
+    register_keeper(group)
 
 
 __all__ = ["keeper", "register", "store_restricted"]

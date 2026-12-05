@@ -226,3 +226,64 @@ def test_serve_grants_without_a_channel_refuses_to_start(ge):
         1,
         True,
     )
+
+
+def test_enroll_totp_refuses_to_show_the_secret_off_a_terminal(ge):
+    # Arrange
+    args = ("enroll-totp",)
+    # Act
+    r = ge.cli(*args)
+    state = ge.cli("enroll-totp", "--dry-run").stderr.decode()
+    # Assert
+    assert (r.returncode, r.stdout, "authenticator: absent" in state) == (1, b"", True)
+
+
+def test_enroll_totp_shows_the_secret_once_and_a_code_from_it_confirms(ge):
+    # Arrange
+    import base64
+    import re
+    import time
+
+    from scitex_security.secret._grant_factor import totp
+
+    shim = SimpleNamespace(env=ge.env(ge.keeper_home))
+    rc, tty, _err = _run_on_pty(shim, "enroll-totp")
+    b32 = re.search(rb"otpauth://totp/\S*secret=([A-Z2-7]+)", tty).group(1)
+    before = ge.cli("enroll-totp", "--dry-run").stderr.decode()
+    code = totp(base64.b32decode(b32), time.time())
+    # Act
+    confirmed = ge.cli("enroll-totp", "--confirm", code)
+    after = ge.cli("enroll-totp", "--dry-run").stderr.decode()
+    # Assert
+    assert (
+        rc,
+        "authenticator: unconfirmed" in before,
+        (confirmed.returncode, confirmed.stdout),
+        "authenticator: enrolled" in after,
+        b32 in confirmed.stderr + (ge.state / "audit.jsonl").read_bytes(),
+    ) == (0, True, (0, b""), True, False)
+
+
+def test_enroll_totp_is_refused_on_a_client(ge):
+    # Arrange
+    env = ge.env(ge.agent_home, socket=ge.root / "k.sock")
+    # Act
+    r = ge.cli("enroll-totp", "--dry-run", env=env)
+    # Assert
+    assert (r.returncode, "enrol on the keeper itself" in r.stderr.decode()) == (
+        1,
+        True,
+    )
+
+
+def test_by_default_a_request_needs_an_enrolled_authenticator(stored):
+    # Arrange
+    stored.write_config(factors=["code", "totp"])
+    # Act
+    r = stored.cli("request", "tmp-token", "--reason", REASON)
+    # Assert
+    assert (r.returncode, r.stdout, "'totp' is not ready" in r.stderr.decode()) == (
+        1,
+        b"",
+        True,
+    )

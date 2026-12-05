@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# File: src/scitex_security/secret/_grant_keeper_cli.py
+
+"""``scitex-security secret {enroll-totp,relay-grants}``: keeper-side commands.
+
+``enroll-totp`` puts the operator's authenticator app on the keeper;
+``relay-grants`` is the forced command through which clients on other hosts
+reach the keeper's socket. Both run on the keeper host only.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import time
+
+import click
+import scitex_logging as _slogging
+
+from .._config import ConfigError
+from ._common import SecretError, err, report, say
+from ._grant_model import GrantSettings, GrantState
+
+_STDOUT = _slogging.getPlainConsole(__name__)
+
+
+def _fail(exc: Exception) -> None:
+    if isinstance(exc, SecretError):
+        report(exc)
+        sys.exit(exc.code)
+    err(f"scitex-security secret: ERROR: {exc}")
+    sys.exit(1)
+
+
+def _show_qr(uri: str) -> None:
+    """Draw the URI as a QR code with ``qrencode`` when it is installed.
+    The URI reaches it on stdin, never on its command line."""
+    tool = shutil.which("qrencode")
+    if tool is None:
+        say("(install 'qrencode' to see a QR code; the line below works too)")
+        return
+    subprocess.run(
+        [tool, "-t", "ANSIUTF8"], input=uri.encode(), stdout=sys.stdout, check=False
+    )
+
+
+@click.command("enroll-totp")
+@click.option(
+    "--issuer",
+    default="scitex-security",
+    show_default=True,
+    help="Name the app shows for this entry.",
+)
+@click.option(
+    "--account", default="keeper", show_default=True, help="Account label in the app."
+)
+@click.option("--replace", is_flag=True, help="Replace an existing enrolment.")
+@click.option(
+    "--confirm",
+    "confirm_code",
+    metavar="CODE",
+    default=None,
+    help="Activate the enrolment with one 6-digit code from the app.",
+)
+@click.option("--dry-run", is_flag=True, help="Report the enrolment state only.")
+def enroll_totp_cmd(issuer, account, replace, confirm_code, dry_run) -> None:
+    """Enrol the operator's authenticator app on the keeper (run it there).
+
+    Step 1 shows a QR code ONCE, on this terminal only; the secret behind
+    it stays in the keeper's state directory. Step 2 activates it with one
+    code from the app. Until then, requests that need the authenticator are
+    refused. Refused when stdout is not a terminal, and on a client.
+
+    \b
+    Example:
+      $ scitex-security secret enroll-totp
+      $ scitex-security secret enroll-totp --confirm 123456
+    """
+    from ._grant_factor import TotpStore
+
+    try:
+        settings = GrantSettings.load()
+        if settings.socket is not None or settings.relay:
+            raise SecretError(
+                "enrol on the keeper itself, as the keeper's account "
+                "(this process is configured as a client)"
+            )
+        store = TotpStore(settings.dir, settings.totp_max_age_s)
+        state = GrantState(settings.dir)
+        if dry_run:
+            say(f"authenticator: {store.state()} ({store.path})")
+            return
+        with state.locked():
+            now = time.time()
+            if confirm_code is not None:
+                store.confirm(confirm_code, now)
+                state.audit("totp-confirmed", now)
+                say("authenticator confirmed: approvals now need its code")
+                return
+            if not sys.stdout.isatty():
+                raise SecretError(
+                    "REFUSING to show the enrolment secret: stdout is not a terminal."
+                )
+            uri = store.enroll(issuer=issuer, account=account, replace=replace)
+            state.audit("totp-enrolled", now, replaced=replace or None)
+        _show_qr(uri)
+        _STDOUT.emit(uri)
+        say("scan it with the authenticator app, then run:")
+        say("  scitex-security secret enroll-totp --confirm <6-digit code>")
+        say("clear this terminal afterwards: what is shown above is the secret.")
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+
+
+@click.command("relay-grants")
+@click.option("--socket", "socket_path", default=None, help="The keeper's socket.")
+def relay_cmd(socket_path) -> None:
+    """Carry one request from stdin to the keeper's socket (forced command).
+
+    For a keeper on another host: give a login without a shell this as its
+    SSH forced command, and point clients at it with secret_grants.relay
+    (e.g. "ssh -T grants-client@keeper-host"). It takes nothing from the
+    client but one request line, and answers with one line.
+
+    \b
+    Example:
+      $ echo '{"v": 1, "op": "status", "agent": "a"}' | scitex-security secret relay-grants --socket PATH
+    """
+    from ._grant_broker import relay
+
+    try:
+        path = socket_path or GrantSettings.load().socket
+        if path is None:
+            raise SecretError("no socket: pass --socket PATH", code=2)
+        relay(path, sys.stdin.buffer, sys.stdout.buffer)
+    except (SecretError, ConfigError, OSError) as exc:
+        # The client reads stdout as protocol: refuse in the protocol too.
+        message = exc.message if isinstance(exc, SecretError) else str(exc)
+        sys.stdout.write(json.dumps({"ok": False, "error": message}) + "\n")
+        sys.stdout.flush()
+        sys.exit(1)
+
+
+def register(group: click.Group) -> None:
+    group.add_command(enroll_totp_cmd)
+    group.add_command(relay_cmd)
+
+
+__all__ = ["register"]
+
+# EOF
