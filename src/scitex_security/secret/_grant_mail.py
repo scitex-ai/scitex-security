@@ -23,6 +23,7 @@ with IMAP and SMTP over TLS works.
         language: en                       # or ja
         subject: "[scitex-security] NEEDS-YOU: {title}"
         authserv_id: mx.example.org        # optional: who must have judged the mail
+        allow_unauthenticated: false       # see below
 
 A reply is ``verified`` only when ALL of these hold:
 
@@ -34,6 +35,12 @@ A reply is ``verified`` only when ALL of these hold:
 * the topmost ``Authentication-Results`` header (written by the receiving
   server; with ``authserv_id`` set, by that server) says dkim=pass or
   dmarc=pass, and says "fail" nowhere.
+
+Some providers record no verdict at all on mail between their own
+mailboxes. ``allow_unauthenticated: true`` then accepts a reply that carries
+NO spf/dkim/dmarc verdict (any "fail" still rejects). Such a reply proves
+little by itself -- a From line is easy to forge -- so the keeper refuses
+this option unless the ``totp`` factor is required as well.
 
 Answers to anything else are not reported at all. The mailbox is opened
 read-only and fetched with ``BODY.PEEK``: no flag changes, nothing is
@@ -191,6 +198,7 @@ class MailChannel:
             options.get("subject") or "[scitex-security] NEEDS-YOU: {title}"
         )
         self.authserv_id = str(options.get("authserv_id") or "").lower()
+        self.allow_unauthenticated = options.get("allow_unauthenticated") is True
         self.sent_path = Path(_need(options, "state_dir")) / "mail-sent.json"
         self.timeout = float(options.get("timeout", 60.0))
 
@@ -305,7 +313,10 @@ class MailChannel:
             and self.address in to
             and (not self.authserv_id or judged_by.split()[:1] == [self.authserv_id])
             and "fail" not in verdicts.values()
-            and "pass" in (verdicts.get("dkim"), verdicts.get("dmarc"))
+            and (
+                "pass" in (verdicts.get("dkim"), verdicts.get("dmarc"))
+                or (self.allow_unauthenticated and not verdicts)
+            )
         )
         return event, verified
 

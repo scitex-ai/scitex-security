@@ -298,6 +298,13 @@ def channel_for(settings) -> ApprovalChannel:
     """The channel of ``settings``; it also learns the state directory
     (``state_dir``), where a channel may keep what it must remember."""
     options = dict(settings.channel_options, state_dir=str(settings.dir))
+    if options.get("allow_unauthenticated") and "totp" not in settings.factors:
+        # Mail nobody authenticated may only carry an answer that proves
+        # itself some other way.
+        raise ChannelError(
+            "channel_options.allow_unauthenticated needs the 'totp' approval "
+            "factor (secret_grants.factors)"
+        )
     return load_channel(settings.channel, options)
 
 

@@ -142,6 +142,11 @@ is not enough), and the topmost `Authentication-Results` header says dkim=pass
 or dmarc=pass and "fail" nowhere. Standard library only; any IMAP/SMTP provider
 with TLS. Unencrypted connections are refused except to localhost.
 
+Some providers record no verdict on mail between their own mailboxes.
+`allow_unauthenticated: true` accepts a reply with no spf/dkim/dmarc verdict at
+all (a "fail" still rejects). The keeper refuses that option unless the `totp`
+factor is required, because such a reply proves nothing by itself.
+
 `command` runs two programs. `ask` gets a scitex-notification `notice` (JSON,
 kind NEEDS-YOU, one question; the recommended answer is always "deny") in a
 private temp file that is wiped afterwards. `replies` prints one JSON object

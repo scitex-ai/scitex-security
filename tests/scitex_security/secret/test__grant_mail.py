@@ -12,6 +12,7 @@ import email
 import email.policy
 import json
 import time
+from dataclasses import replace
 from email.message import EmailMessage
 
 import pytest
@@ -426,3 +427,46 @@ def test_a_forged_mail_with_the_right_code_approves_nothing(stored):
     box.post.stop()
     # Assert
     assert (settled, engine.status(CALLER)[0].state) == ([], "pending")
+
+
+@pytest.mark.parametrize(
+    "auth, allowed, verified",
+    [
+        ("", True, True),
+        ("mx.example.invalid; none", True, True),
+        ("", False, False),
+        ("mx.example.invalid; dkim=fail", True, False),
+        ("mx.example.invalid; spf=pass", True, False),
+    ],
+)
+def test_mail_without_any_verdict_counts_only_when_explicitly_allowed(
+    mail, auth, allowed, verified
+):
+    # Arrange
+    channel = mail.channel(allow_unauthenticated=allowed)
+    channel.ask(ASK)
+    mail.answer("OK ABCD-EFGH", auth=auth)
+    # Act
+    (reply,) = channel.replies(time.time() - 60)
+    # Assert
+    assert reply.verified is verified
+
+
+def test_unauthenticated_mail_is_refused_without_the_authenticator_factor(stored):
+    # Arrange
+    from scitex_security.secret._grant_channel import channel_for
+
+    box = Mail(stored.root / "mail", allow_unauthenticated=True)
+    options = {k: v for k, v in box.options.items() if k != "state_dir"}
+    code_only = replace(stored.settings, channel="mail", channel_options=options)
+    both = replace(code_only, factors=("code", "totp"))
+    # Act
+    message = refusal_text(channel_for, code_only)
+    accepted = type(channel_for(both)).__name__
+    box.post.stop()
+    # Assert
+    assert (message, accepted) == (
+        "channel_options.allow_unauthenticated needs the 'totp' approval "
+        "factor (secret_grants.factors)",
+        "MailChannel",
+    )
