@@ -47,6 +47,7 @@ import re
 import secrets as _secrets
 import struct
 import tempfile
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,7 +106,10 @@ def parse_decision(text: str) -> "tuple[str, str, str]":
     ``123 456``).
     """
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    first = first.strip("\"'` ")
+    # As typed on a Japanese keyboard: full-width letters and digits, quotation
+    # brackets around the line, and the dashes a phone offers in place of "-".
+    first = unicodedata.normalize("NFKC", first).strip("\"'` 「」『』")
+    first = re.sub("[ー‐‑‒–—―−]", "-", first)
     if _DENY_RE.match(first):
         return "deny", "", ""
     m = _APPROVE_RE.match(first)

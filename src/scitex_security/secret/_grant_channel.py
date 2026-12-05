@@ -25,8 +25,10 @@ The keeper only acts on verified replies, and only on their first line:
 oldest first: where two answers carry the same authenticator code, the one
 that arrived first is the one that counts.
 
-Built in: ``command`` runs two configured programs, so the keeper needs no
-mail library and no credentials of its own::
+Built in: ``mail`` (``_grant_mail``) lets the keeper send the question and
+read the answers itself, from a mailbox of its own, over SMTP and IMAP; use
+it when the keeper runs apart from the agents. ``command`` runs two
+configured programs, so the keeper needs no mail access of its own::
 
     secret_grants:
       channel: command
@@ -264,6 +266,10 @@ def load_channel(name: str, options: Optional[Mapping] = None) -> ApprovalChanne
             "no approval channel is configured: set secret_grants.channel "
             "(e.g. 'command') in the scitex-security config"
         )
+    if name == "mail":
+        from ._grant_mail import MailChannel
+
+        return MailChannel(options)
     if name == "command":
         return CommandChannel(
             options.get("ask") or (),
@@ -288,6 +294,13 @@ def load_channel(name: str, options: Optional[Mapping] = None) -> ApprovalChanne
     return channel
 
 
+def channel_for(settings) -> ApprovalChannel:
+    """The channel of ``settings``; it also learns the state directory
+    (``state_dir``), where a channel may keep what it must remember."""
+    options = dict(settings.channel_options, state_dir=str(settings.dir))
+    return load_channel(settings.channel, options)
+
+
 __all__ = [
     "CONTRACT_VERSION",
     "ApprovalChannel",
@@ -295,6 +308,7 @@ __all__ = [
     "ChannelError",
     "CommandChannel",
     "Reply",
+    "channel_for",
     "load_channel",
     "notice_data",
 ]

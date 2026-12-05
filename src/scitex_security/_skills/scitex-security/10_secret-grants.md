@@ -118,6 +118,30 @@ secret_grants:
     replies: [list-replies, --since-minutes, "{since_minutes}"]
 ```
 
+`mail` is for a keeper that runs apart from the agents: it sends the question
+from a mailbox of its own (SMTP) and reads the answers from that mailbox (IMAP,
+opened read-only), so no agent stands between the keeper and the operator.
+
+```yaml
+secret_grants:
+  channel: mail
+  channel_options:
+    address: keeper@example.org        # used by the keeper only
+    operator: operator@example.org
+    password_file: ~/.scitex/security/mail-password   # 0600, owned by the keeper
+    smtp: {host: smtp.example.org, port: 465, security: ssl}   # or 587 / starttls
+    imap: {host: imap.example.org, port: 993}
+    language: en                       # or ja
+    authserv_id: mx.example.org        # optional
+```
+
+A reply is verified only when it has exactly one From address (the
+operator's), is addressed to the keeper's mailbox, names in `In-Reply-To` /
+`References` the Message-ID of a question this keeper sent (a matching subject
+is not enough), and the topmost `Authentication-Results` header says dkim=pass
+or dmarc=pass and "fail" nowhere. Standard library only; any IMAP/SMTP provider
+with TLS. Unencrypted connections are refused except to localhost.
+
 `command` runs two programs. `ask` gets a scitex-notification `notice` (JSON,
 kind NEEDS-YOU, one question; the recommended answer is always "deny") in a
 private temp file that is wiped afterwards. `replies` prints one JSON object

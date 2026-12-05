@@ -65,14 +65,10 @@ def keeper(agent: Optional[str] = None) -> Callable[..., dict]:
 
     def local(op: str, **fields) -> dict:
         from ._grant_broker import dispatch
-        from ._grant_channel import load_channel
+        from ._grant_channel import channel_for
         from ._grant_engine import GrantEngine
 
-        channel = (
-            load_channel(settings.channel, settings.channel_options)
-            if settings.channel
-            else None
-        )
+        channel = channel_for(settings) if settings.channel else None
         return dispatch(GrantEngine(settings, channel), op, fields, caller)
 
     return local
@@ -337,7 +333,7 @@ def serve_cmd(socket_path, socket_mode, allow_uids, dry_run) -> None:
       $ scitex-security secret serve-grants --socket /run/scitex-grants/keeper.sock
     """
     from ._grant_broker import serve
-    from ._grant_channel import load_channel
+    from ._grant_channel import channel_for
     from ._grant_engine import GrantEngine
 
     try:
@@ -347,7 +343,7 @@ def serve_cmd(socket_path, socket_mode, allow_uids, dry_run) -> None:
             raise SecretError(
                 "no socket: pass --socket PATH or set secret_grants.socket", code=2
             )
-        channel = load_channel(settings.channel, settings.channel_options)
+        channel = channel_for(settings)
         engine = GrantEngine(settings, channel)
         if dry_run:
             say(

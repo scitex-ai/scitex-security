@@ -486,3 +486,21 @@ def test_neither_code_reaches_the_audit_log_or_the_grant_files(two_factor):
         False,
         True,
     )
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "「OK ABCD-EFGH 123456」",
+        "ＯＫ　ＡＢＣＤ－ＥＦＧＨ　１２３４５６",
+        "『ＯＫ ＡＢＣＤーＥＦＧＨ １２３ ４５６』",
+        "OK ABCD–EFGH 123456",
+    ],
+)
+def test_an_answer_typed_on_a_japanese_keyboard_reads_the_same(typed):
+    # Arrange
+    reply = typed + "\nよろしく"
+    # Act
+    got = parse_decision(reply)
+    # Assert
+    assert got == ("approve", "ABCDEFGH", "123456")
