@@ -22,6 +22,12 @@ CLI
     ``scitex-security secret list [PATTERN] [-a]``
     ``scitex-security secret list-recipients``
 
+Just-in-time grants (``_grant_*`` modules; skill ``10_secret-grants``)
+    A *restricted* secret is encrypted only to a keeper's key. ``secret
+    request`` asks the operator, ``secret read-granted`` releases it to the
+    caller while an approved grant lasts, ``secret revoke`` ends it;
+    :class:`GrantEngine` is the keeper, ``secret serve-grants`` serves it.
+
 stdout is the payload only; every diagnostic goes to stderr; failures exit
 non-zero. No secret is ever passed on a command line, to gpg or otherwise.
 """
@@ -30,6 +36,9 @@ from ._common import MAX_SECRET_BYTES, SecretError, bash_quote
 from ._decrypt import check_output_path, decrypt, resolve, shred_hint, staged_plaintext
 from ._encrypt import EncryptResult, encrypt
 from ._gpg import Recipient, recipients
+from ._grant_channel import ApprovalChannel, Ask, ChannelError, Reply
+from ._grant_engine import GrantEngine
+from ._grant_model import Caller, Grant, GrantSettings, GrantState
 from ._store import (
     StoreListing,
     candidate_stores,
@@ -41,8 +50,17 @@ from ._store import (
 
 __all__ = [
     "MAX_SECRET_BYTES",
+    "ApprovalChannel",
+    "Ask",
+    "Caller",
+    "ChannelError",
     "EncryptResult",
+    "Grant",
+    "GrantEngine",
+    "GrantSettings",
+    "GrantState",
     "Recipient",
+    "Reply",
     "SecretError",
     "StoreListing",
     "bash_quote",

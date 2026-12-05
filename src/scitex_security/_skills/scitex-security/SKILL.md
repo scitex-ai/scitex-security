@@ -39,6 +39,7 @@ signatures.
 - [07_credential-rotation.md](07_credential-rotation.md) — operator-run `rotate-credential` for signed encrypted payloads
 - [08_credentials.md](08_credentials.md) — `credentials status/check` (audit) and `approve/rotate` (rotation); `migrate-layout`
 - [09_password-store.md](09_password-store.md) — `secret encrypt/decrypt/list/list-recipients`: GPG store to every host, byte-exact stdout contract
+- [10_secret-grants.md](10_secret-grants.md) — just-in-time grants: restricted secrets, `secret request/grant-status/read-granted/revoke`, the keeper, approval channels, audit
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables

@@ -7,6 +7,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (0.6.0)
+
+- Just-in-time secret grants. `secret encrypt --restricted` stores a secret encrypted only to a keeper's key (no host key). `secret request NAME --reason ... --ttl 30m` opens a pending grant and asks the operator one question with a one-time code; a verified reply whose first line is `OK <code>` approves it; `secret read-granted NAME` prints the secret only to the caller that asked, until the grant expires; `secret grant-status`, `secret revoke`, `secret retire`. Nothing is requestable until listed in `secret_grants.allow`; open questions and requests per hour are capped per Unix user.
+- `secret serve-grants`: the grant keeper on a Unix socket, to be run as a dedicated account that alone holds the restricted key. The caller's Unix user comes from the kernel (`SO_PEERCRED`). Without a socket the caller is its own keeper (bookkeeping, not a barrier).
+- Approval channels as plug-ins (contract version 1: `ask`, `replies`): the built-in `command` channel runs two configured programs; any other channel is named `package.module:factory`.
+- Audit log `grants/audit.jsonl`: one hash-chained record per event; never a code or a secret.
+- `scitex_security.secret.encrypt(..., recipient_dir=...)` and `recipients(directory=...)`.
+- `examples/systemd/scitex-security-grants.service`.
+
 ### Added (0.5.0)
 
 - `secret` noun and `scitex_security.secret`: the GPG password store moved in from the `encrypt.sh` / `decrypt.sh` shell tools, which become thin wrappers. `secret encrypt -t NAME.gpg [-f FILE] [--allow-loose-perms]`, `secret decrypt -t TARGET [-y] [-a] [-o FILE | --force-tty]`, `secret list [PATTERN] [-a]`, `secret list-recipients`. Same contract: stdout is the secret only (byte-exact) or the `-o` path, diagnostics on stderr, non-zero exit on failure; no secret on argv; recipient-list encryption verified by packet count and round trip; `.bak` restored on failure. Fallback stores/repos come from `SCITEX_SECURITY_SECRET_FALLBACK_{STORES,REPOS}` or the `secret` config section; nothing fleet-specific is built in.
