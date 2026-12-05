@@ -18,6 +18,7 @@ ciphertext. These commands audit that store and change it safely.
 | `credentials status [NAMES] [--hosts] [--json]` | store copy vs installed manifest vs committed copy, by hash | no |
 | `credentials check PAYLOAD [--protocol imap\|smtp\|both] [--value-stdin]` | log in and out with the stored value: `OK` / `AUTH-FAIL` | no (nothing sent) |
 | `credentials approve PAYLOAD --ciphertext F --sha256 H [--dry-run] [--yes]` | approve an already-encrypted value fleet-wide | trust manifest on every host |
+| `credentials add PAYLOAD --ciphertext F --sha256 H [--kind K] [--dry-run]` | add a NEW already-encrypted payload: one new entry + generation bump; typed `install` always (no `--yes`); controller only | trust manifest on every host |
 | `credentials put PAYLOAD --value-stdin [--dry-run] [--yes]` | encrypt a new value from stdin to the fleet and approve it | trust manifest on every host |
 | `credentials remove PAYLOAD... [--dry-run] [--yes]` | drop entries from the signed manifest (provider accounts untouched) | trust manifest on every host |
 | `credentials rotate PAYLOAD VARS [--dry-run]` | type a new value for a shell payload (`rotate-credential`) | payload + manifest + dotfiles PR |

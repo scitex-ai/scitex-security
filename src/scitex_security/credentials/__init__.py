@@ -11,6 +11,9 @@ Audit
     stored credential still log in? ``OK`` / ``AUTH-FAIL``; nothing sent.
 
 Rotation
+    :func:`add_ciphertext` / ``credentials add``: add a NEW already-encrypted
+    payload (one new entry + generation bump; typed ``install`` always,
+    no ``--yes``; controller only).
     :func:`approve_ciphertext` / ``credentials approve``: approve a value
     that is already encrypted (hash replacement + generation bump, signed
     by the pinned issuer, installed on every host).
@@ -25,6 +28,7 @@ Fleet facts come from the ``rotate_credential`` section of the
 scitex-security config; nothing about a particular fleet is built in.
 """
 
+from ._add import add_ciphertext, manifest_add_entry, manifest_delta_is_new
 from ._approve import (
     approve_ciphertext,
     check_ciphertext,
@@ -54,6 +58,7 @@ __all__ = [
     "MigrationStep",
     "OK",
     "StatusRow",
+    "add_ciphertext",
     "approve_ciphertext",
     "check_ciphertext",
     "check_imap",
@@ -61,6 +66,8 @@ __all__ = [
     "decrypts_cleanly",
     "local_status",
     "log_decision",
+    "manifest_add_entry",
+    "manifest_delta_is_new",
     "manifest_delta_is_replace",
     "manifest_replace_hash",
     "manifest_without",
