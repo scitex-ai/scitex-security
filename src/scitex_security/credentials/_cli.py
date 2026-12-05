@@ -82,8 +82,15 @@ def status_cmd(names, all_hosts, as_json, config_path) -> None:
 
     link = trust_link_state(cfg.trust_dir)
     if as_json:
-        click.echo(json.dumps({"trust_link": {"path": str(trust_link()), "state": link},
-                               "rows": [r.as_dict() for r in rows]}, indent=2))
+        click.echo(
+            json.dumps(
+                {
+                    "trust_link": {"path": str(trust_link()), "state": link},
+                    "rows": [r.as_dict() for r in rows],
+                },
+                indent=2,
+            )
+        )
         return
     click.echo(f"trust link {trust_link()} -> {cfg.trust_dir}: {link}")
     for r in rows:
@@ -106,8 +113,11 @@ def status_cmd(names, all_hosts, as_json, config_path) -> None:
 @click.option(
     "--user", default=None, help="Login name (default: PAYLOAD without .gpg)."
 )
-@click.option("--value-stdin", is_flag=True,
-              help="Test the value on stdin instead of the stored one (before putting it).")
+@click.option(
+    "--value-stdin",
+    is_flag=True,
+    help="Test the value on stdin instead of the stored one (before putting it).",
+)
 @_CONFIG
 def check_cmd(payload, protocol, user, value_stdin, config_path) -> None:
     """Log in with a stored mailbox credential and log out; send nothing.
@@ -194,8 +204,12 @@ def _run_checks(results, servers, protocol, login, value):
 
 @credentials_group.command("put")
 @click.argument("payload")
-@click.option("--value-stdin", is_flag=True, required=True,
-              help="Required: read the new value from stdin (never argv).")
+@click.option(
+    "--value-stdin",
+    is_flag=True,
+    required=True,
+    help="Required: read the new value from stdin (never argv).",
+)
 @click.option("--dry-run", is_flag=True, help="Encrypt and check; sign nothing.")
 @click.option("--yes", is_flag=True, help="Skip the typed 'install' (logged).")
 @_CONFIG
@@ -212,7 +226,9 @@ def put_cmd(payload, value_stdin, dry_run, yes, config_path) -> None:
     _common.CHANNEL = _PlainChannel()
     try:
         value = read_value_stdin(click.get_binary_stream("stdin"))
-        status = put_value(cfg, payload, value, dry_run=dry_run, yes=yes, confirm=_prompt)
+        status = put_value(
+            cfg, payload, value, dry_run=dry_run, yes=yes, confirm=_prompt
+        )
     except _common.Abort as exc:
         click.echo(f"ABORT: {exc}", err=True)
         raise SystemExit(2) from None
@@ -238,7 +254,9 @@ def remove_cmd(payloads, dry_run, yes, config_path) -> None:
     cfg = _settings(config_path)
     _common.CHANNEL = _PlainChannel()
     try:
-        status = remove_payloads(cfg, payloads, dry_run=dry_run, yes=yes, confirm=_prompt)
+        status = remove_payloads(
+            cfg, payloads, dry_run=dry_run, yes=yes, confirm=_prompt
+        )
     except _common.Abort as exc:
         click.echo(f"ABORT: {exc}", err=True)
         raise SystemExit(2) from None
@@ -307,6 +325,67 @@ def approve_cmd(
 def _prompt(text: str) -> str:
     # audit-cli: interactive-ok -- the operator-required typed `install` confirmation
     return click.prompt(text, default="", show_default=False)
+
+
+@credentials_group.command("add")
+@click.argument("payload")
+@click.option(
+    "--ciphertext",
+    "ciphertext_path",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="The encrypted file to add.",
+)
+@click.option(
+    "--sha256",
+    "expected_sha256",
+    required=True,
+    help="Its SHA-256, pinned by the operator.",
+)
+@click.option(
+    "--kind",
+    default="secret_value",
+    show_default=True,
+    help="Entry kind: secret_value or an approvable kind; never shell_config.",
+)
+@click.option(
+    "--dry-run", is_flag=True, help="Check and build the manifest; sign nothing."
+)
+@_CONFIG
+def add_cmd(
+    payload, ciphertext_path, expected_sha256, kind, dry_run, config_path
+) -> None:
+    """Add a NEW already-encrypted PAYLOAD to the signed manifest (operator-run, controller only).
+
+    Checks the pinned hash, the recipients (same as the reference payload)
+    and a clean decrypt; builds the installed manifest plus exactly this one
+    new entry and a new generation; after the typed `install` (there is no
+    --yes) signs it with the pinned issuer and installs it on every
+    configured host, each of which re-checks the single-entry change.
+
+    \b
+    Example:
+      $ scitex-security credentials add backup-repo.gpg \\
+          --ciphertext ./backup-repo.gpg --sha256 <64 hex> --dry-run
+    """
+    from ._add import add_ciphertext
+
+    cfg = _settings(config_path)
+    _common.CHANNEL = _PlainChannel()
+    try:
+        status = add_ciphertext(
+            cfg,
+            payload,
+            ciphertext_path,
+            expected_sha256,
+            kind=kind,
+            dry_run=dry_run,
+            confirm=_prompt,
+        )
+    except _common.Abort as exc:
+        click.echo(f"ABORT: {exc}", err=True)
+        raise SystemExit(2) from None
+    raise SystemExit(status)
 
 
 @credentials_group.command("rotate")

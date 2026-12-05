@@ -64,7 +64,7 @@ SH="${SCITEX_SECURITY_HOME:-$HOME/.scitex/security}"
 if [ ! -e "$SH/trust" ] && [ ! -L "$SH/trust" ]; then
   mkdir -p "$SH" && ln -s "$T" "$SH/trust" && echo "$H linked $SH/trust -> $T"
 fi
-if [ "$MODE" = replace ] && [ "$(sha256sum "$PW/$NEW" 2>/dev/null | cut -d' ' -f1)" != "$(sha256sum "$D/$NEW" | cut -d' ' -f1)" ]; then
+if { [ "$MODE" = replace ] || [ "$MODE" = new ]; } && [ "$(sha256sum "$PW/$NEW" 2>/dev/null | cut -d' ' -f1)" != "$(sha256sum "$D/$NEW" | cut -d' ' -f1)" ]; then
   echo "$H NOTE $NEW in the payload dir is not the approved ciphertext yet; it arrives with the dotfiles PR"
 fi
 echo "$H RESULT PASS new_payload_rc=$r1 existing_payload_rc=$r2 installed_sha=$(sha256sum "$T/manifest.json" | cut -c1-12)"
@@ -133,6 +133,13 @@ elif mode == "replace":
           and strip(pa[name]) == strip(pb[name])
           and oa_g == ob_g and oa.get("generation") != ob.get("generation")
           and bool(ob.get("generation")))
+elif mode == "new":
+    oa_g = {k: v for k, v in oa.items() if k != "generation"}
+    ob_g = {k: v for k, v in ob.items() if k != "generation"}
+    ok = (add == {name} and not rm and not ch
+          and pb[name].get("kind") not in (None, "shell_config")
+          and oa_g == ob_g and oa.get("generation") != ob.get("generation")
+          and bool(ob.get("generation")))
 elif mode == "remove":
     names = set(name.split(","))
     oa_g = {k: v for k, v in oa.items() if k != "generation"}
@@ -146,7 +153,7 @@ else:
 sys.exit(0 if ok else 1)
 """
 
-MODES = ("add", "replace", "remove")
+MODES = ("add", "replace", "remove", "new")
 
 
 def render_installer(
@@ -167,6 +174,9 @@ def render_installer(
     ``mode="replace"`` (credentials approve): one existing entry's hash
     changes and the generation is bumped; ``reference`` is another approved
     payload that must still verify, else the host rolls back.
+    ``mode="new"`` (credentials add): exactly one entry that was not there
+    before, never ``shell_config``, and the generation is bumped; the new
+    payload must verify from the bundle and ``reference`` must still verify.
     """
     if mode not in MODES:
         raise Abort(f"unknown install mode {mode!r}")
@@ -205,7 +215,9 @@ def render_tidy(cfg: RotateSettings, reference: str, dry_run: bool = True) -> st
     return out
 
 
-def tidy_all(cfg: RotateSettings, reference: str, dry_run: bool = True) -> Dict[str, str]:
+def tidy_all(
+    cfg: RotateSettings, reference: str, dry_run: bool = True
+) -> Dict[str, str]:
     """Run the tidy script on every configured host; ``{host: PASS | FAIL | SKIPPED (...)}``."""
     script = render_tidy(cfg, reference, dry_run)
     results: Dict[str, str] = {}

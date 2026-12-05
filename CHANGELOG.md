@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (unreleased, under security review)
+
+- `credentials add NAME --ciphertext F --sha256 X [--kind K] [--dry-run]`: add a NEW already-encrypted payload to the signed manifest. `approve` and `put` only change an existing entry, so a new consumer had no supported path. The same pre-signing checks as `approve` apply (pinned hash, recipients equal to the reference payload's, one clean decrypt), plus: a plain `*.gpg` name not yet in the manifest; kind `secret_value` (default) or an approvable kind, never `shell_config`; and a candidate equal to the installed manifest plus exactly that entry and a new generation. **No `--yes`:** signing and installing always need the typed `install`. It refuses to proceed unless the issuer signing key is usable (controller only). A new per-host installer mode, `new`, re-checks the single-entry delta and verifies both the new payload and the reference payload, rolling back if the reference stops verifying. Decisions go to the 0600 log with names and hashes only.
+
 ### Added (0.5.0)
 
 - `secret` noun and `scitex_security.secret`: the GPG password store moved in from the `encrypt.sh` / `decrypt.sh` shell tools, which become thin wrappers. `secret encrypt -t NAME.gpg [-f FILE] [--allow-loose-perms]`, `secret decrypt -t TARGET [-y] [-a] [-o FILE | --force-tty]`, `secret list [PATTERN] [-a]`, `secret list-recipients`. Same contract: stdout is the secret only (byte-exact) or the `-o` path, diagnostics on stderr, non-zero exit on failure; no secret on argv; recipient-list encryption verified by packet count and round trip; `.bak` restored on failure. Fallback stores/repos come from `SCITEX_SECURITY_SECRET_FALLBACK_{STORES,REPOS}` or the `secret` config section; nothing fleet-specific is built in.
