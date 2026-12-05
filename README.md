@@ -133,6 +133,27 @@ scitex-security secret list-recipients
 Store: `$PW_DIR` (exclusive) or `~/.pw`; recipients:
 `$PW_REPO/src/.gnupg.d/<host>/fingerprint`. See the `09_password-store` skill.
 
+### Just-in-time grants
+
+A restricted secret is encrypted only to a keeper's key, not to the host
+keys. An agent asks for it with a reason and a duration, the operator
+approves by a verified reply carrying a one-time code, and the keeper
+releases it to that caller until the grant expires. Every step is audited.
+
+```bash
+printf '%s' "$X" | scitex-security secret encrypt --restricted -t dns-admin.gpg
+scitex-security secret request dns-admin --reason "rotate the MX record" --ttl 30m
+scitex-security secret grant-status
+scitex-security secret read-granted dns-admin | consumer --token-stdin
+scitex-security secret revoke dns-admin
+```
+
+The keeper is `scitex-security secret serve-grants`, run as a dedicated
+account ([`examples/systemd/`](examples/systemd/)). Without it the caller is
+its own keeper, which records and expires grants but is not a barrier. See
+the `10_secret-grants` skill for limits, approval channels and what this
+does not protect against.
+
 ## Demo
 
 ```mermaid

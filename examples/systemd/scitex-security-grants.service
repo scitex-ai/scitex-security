@@ -1,0 +1,43 @@
+[Unit]
+Description=scitex-security grant keeper: releases restricted secrets on approved, time-limited grants
+Documentation=https://github.com/scitex-ai/scitex-security
+After=network-online.target
+Wants=network-online.target
+
+# A SYSTEM unit, run as a dedicated locked account that alone holds the
+# restricted key. One-time setup (root):
+#   useradd --system --create-home --home-dir /var/lib/scitex-grants \
+#           --shell /usr/sbin/nologin scitex-grants && passwd -l scitex-grants
+#   sudo -u scitex-grants -H python3 -m venv /var/lib/scitex-grants/venv
+#   sudo -u scitex-grants -H /var/lib/scitex-grants/venv/bin/pip install scitex-security
+#   sudo -u scitex-grants -H gpg --batch --passphrase '' \
+#           --quick-gen-key 'grant keeper' ed25519 sign never      # then add a cv25519 encr subkey
+#   publish the PUBLIC key as <recipients>/keeper/{fingerprint,public.asc}
+#   write /var/lib/scitex-grants/.scitex/security/config.yaml (secret_grants: allow, channel)
+#   usermod -aG scitex-grants <each account that may ask>
+#   cp scitex-security-grants.service /etc/systemd/system/ && systemctl enable --now scitex-security-grants
+# Clients: export SCITEX_SECURITY_GRANTS_SOCKET=/run/scitex-grants/keeper.sock
+
+[Service]
+Type=simple
+User=scitex-grants
+Group=scitex-grants
+# /run/scitex-grants, 0750: only the group can reach the socket.
+RuntimeDirectory=scitex-grants
+RuntimeDirectoryMode=0750
+ExecStart=/var/lib/scitex-grants/venv/bin/scitex-security secret serve-grants --socket /run/scitex-grants/keeper.sock --socket-mode 660
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/scitex-grants
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
