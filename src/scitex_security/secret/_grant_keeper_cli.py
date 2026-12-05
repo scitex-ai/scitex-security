@@ -36,11 +36,24 @@ def _fail(exc: Exception) -> None:
 
 
 def _show_qr(uri: str) -> None:
-    """Draw the URI as a QR code with ``qrencode`` when it is installed.
-    The URI reaches it on stdin, never on its command line."""
+    """Draw the URI as a QR code on the terminal.
+
+    With the ``segno`` package (``scitex-security[keeper]``, pure Python) when
+    it is installed, else with the ``qrencode`` program, which gets the URI
+    on stdin, never on its command line. With neither, only the text line
+    is shown.
+    """
+    try:
+        import segno
+    except ImportError:
+        segno = None
+    if segno is not None:
+        segno.make(uri, error="m").terminal(out=sys.stdout, compact=True)
+        return
     tool = shutil.which("qrencode")
     if tool is None:
-        say("(install 'qrencode' to see a QR code; the line below works too)")
+        say("(no QR code: install scitex-security[keeper] or 'qrencode'; ")
+        say(" the line below can be typed into the app instead)")
         return
     subprocess.run(
         [tool, "-t", "ANSIUTF8"], input=uri.encode(), stdout=sys.stdout, check=False

@@ -32,6 +32,9 @@ dependencies = [
 # `domains watch --notify` mails through a scitex-notification sender
 # profile; 0.3.2 adds the PASSWORD_GPG credential source.
 notify = ["scitex-notification>=0.3.2"]
+# The grant keeper host: draws the authenticator QR code at enrolment without
+# a system package (pure Python, no dependencies).
+keeper = ["segno>=1.6"]
 dev = [
     "pytest",
     "pytest-cov",
@@ -41,6 +44,8 @@ dev = [
     "scitex-dev[cli-audit]>=0.11.7",
     # tests/scitex_security/domains/test__alert.py renders a real notice.
     "scitex-notification>=0.3.2",
+    # tests/scitex_security/secret/test__grant_cli.py draws a real QR code.
+    "segno>=1.6",
 ]
 docs = [
     "sphinx>=7.0",

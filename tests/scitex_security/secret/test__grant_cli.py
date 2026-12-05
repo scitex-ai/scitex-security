@@ -13,6 +13,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import pytest
 from _grant_fixtures import (  # noqa: F401
     CHANNEL_CMD,
     SECRET,
@@ -287,3 +288,16 @@ def test_by_default_a_request_needs_an_enrolled_authenticator(stored):
         b"",
         True,
     )
+
+
+def test_the_enrolment_qr_code_is_drawn_without_any_system_package(capsys):
+    # Arrange
+    pytest.importorskip("segno")
+    from scitex_security.secret._grant_keeper_cli import _show_qr
+
+    uri = "otpauth://totp/Dummy:keeper?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    # Act
+    _show_qr(uri)
+    drawn = capsys.readouterr().out
+    # Assert
+    assert (len(drawn.splitlines()) > 10, "GEZDGNBV" in drawn) == (True, False)
