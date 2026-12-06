@@ -42,5 +42,7 @@ signatures.
 - [10_secret-grants.md](10_secret-grants.md) — just-in-time grants: restricted secrets, `secret request/grant-status/read-granted/revoke`, the keeper, approval channels, audit
 - [11_secret-grant-keeper.md](11_secret-grant-keeper.md) — running the grant keeper: `serve-grants`, the `relay-grants --client` forced command, roles, the `mail` and `command` approval channels
 
+- [12_password-generator.md](12_password-generator.md) — `password generate|rules` and `scitex_security.password`: random passwords from `secrets`, classes, limits, entropy
+
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables
