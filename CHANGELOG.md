@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (password generator)
+
+- `scitex_security.password`: random passwords from the standard-library `secrets` module, at least one character from every enabled class, uniform over the allowed characters (whole candidates are redrawn, so no class bias). `generate(length, count, classes, allowed_symbols, avoid_lookalikes)` checks a request against the rules and returns the passwords with `entropy_bits`; `rules()` is the rule set (alphabets, defaults, limits); `snippets()` is the standalone Python and JavaScript reference code as text. `scitex-security password make` and `password show-rules` are the command line. Moved here from the SciTeX Hub, which now consumes it.
+
 ### Added (0.6.0)
 
 - Approval factors for secret grants (`secret_grants.factors`, default `[code, totp]`). An answer must satisfy every factor. `totp` is a 6-digit code from the operator's authenticator app (RFC 6238): `secret enroll-totp` creates the secret on the keeper and shows it once as a QR code, `--confirm CODE` activates it. A step is accepted once and only if newer than every earlier one; five wrong codes in ten minutes lock the factor. The approval answer becomes `OK <code> <authenticator code>`, so reading or forging the operator's mail no longer approves. Other factors plug in as `package.module:factory`.

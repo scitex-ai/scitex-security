@@ -26,6 +26,8 @@ scitex-security --help
 | `scitex-security secret decrypt -t TARGET [-y] [-o FILE \| --force-tty]` | Print the secret byte-exact (stdout) or write a fresh 0600 file |
 | `scitex-security secret list [PATTERN] [-a]` | List store targets (stderr) |
 | `scitex-security secret list-recipients` | Recipient hosts and fingerprints |
+| `scitex-security password make [--length N] [--count N] [--classes C,..] [--symbols S] [--json]` | Random passwords (`secrets`), one per line; entropy on stderr |
+| `scitex-security password show-rules [--json]` | Generation rules: classes, defaults, limits |
 | `scitex-security secret encrypt --restricted -t NAME.gpg [--replace]` | Store a restricted secret (keeper key only; no host key) |
 | `scitex-security secret request NAME --reason TEXT [--ttl 30m]` | Ask the operator for a restricted secret; stdout is the grant id |
 | `scitex-security secret grant-status [--all] [--everyone] [--json]` | Grants and the time left (reads the operator's answers first) |
