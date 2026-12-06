@@ -11,12 +11,17 @@ keeper host, or anyone coming through the relay) may:
 ``status``    see its own grants
 ``read``      read a secret it holds an approved grant for
 ``revoke``    close its own grants
+``http.forward``  send one HTTP request with the secret added by the keeper
+``ssh.certify``   get a short-lived SSH certificate signed by the secret (a CA)
+
+(the last two need an approved grant too, and never return the secret;
+see ``_grant_use``)
 
 An **administrator** (the operator, on the keeper host itself: the keeper's
 own account, root, and accounts listed in ``secret_grants.admin_users``)
 may also see and revoke everyone's grants and:
 
-``put``       store or replace a restricted secret
+``put``       store or replace a restricted secret, with its use policy
 ``retire``    take one out of use
 
 Storing is an administrator's act because whoever chooses the ciphertext
@@ -40,8 +45,10 @@ from typing import List
 from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_engine import GrantEngine
 from ._grant_model import Caller, secret_name
+from ._grant_use import USE_OPS, use
+from ._use_policy import encode_policy, parse_policy, policy_path
 
-CLIENT_OPS = ("request", "status", "read", "revoke")
+CLIENT_OPS = ("request", "status", "read", "revoke") + USE_OPS
 ADMIN_OPS = ("put", "retire")
 RETIRED_SUBDIR = ".retired"
 OPERATOR_ONLY = "this operation is for the operator, on the keeper host itself"
@@ -103,6 +110,7 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
     from ._gpg import decrypt_bytes
 
     name = secret_name(str(payload.get("name") or ""))
+    policy = parse_policy(payload.get("policy"))
     try:
         blob = base64.b64decode(str(payload.get("ciphertext_b64") or ""), validate=True)
     except ValueError:
@@ -126,7 +134,7 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
             (work / name).write_bytes(blob)
             check_recipients(work / name, engine.settings)
             try:
-                decrypt_bytes(work / name, MAX_SECRET_BYTES)
+                plain = decrypt_bytes(work / name, MAX_SECRET_BYTES)
             except SecretError:
                 raise SecretError(
                     f"put: the keeper cannot open this ciphertext for '{name}'",
@@ -135,6 +143,14 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
                         "scitex-security secret encrypt --restricted -t NAME.gpg"
                     ],
                 ) from None
+            extra = _check_use(policy, plain)
+            del plain
+            sidecar = policy_path(store, name)
+            if policy.http or policy.ssh_cert or policy.release != "grant":
+                (work / "policy").write_bytes(encode_policy(policy))
+                os.replace(work / "policy", sidecar)
+            else:
+                sidecar.unlink(missing_ok=True)
             os.replace(work / name, target)
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -147,10 +163,28 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
             name=name,
             sha256=digest,
             replaced=bool(payload.get("replace")) or None,
+            use=policy.describe() or None,
         )
     # A grant asked for the old content must not release the new one.
     closed = engine.revoke(name, caller)
-    return {"name": name, "sha256": digest, "revoked": [g.id for g in closed]}
+    out = {"name": name, "sha256": digest, "revoked": [g.id for g in closed]}
+    out.update(use=policy.describe(), release=policy.release, **extra)
+    return out
+
+
+def _check_use(policy, plain: bytes) -> dict:
+    """Prove now that a declared use can work with this value, so a bad
+    store is found by the administrator, not by an approved agent."""
+    if policy.http is not None:
+        from ._use_http import token_of
+
+        token_of(plain)
+        return {}
+    if policy.ssh_cert is not None:
+        from ._use_ssh import ca_public_key
+
+        return {"ca_public_key": ca_public_key(plain)}
+    return {}
 
 
 def _retire(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
@@ -168,6 +202,9 @@ def _retire(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
             "%Y%m%dT%H%M%SZ"
         )
         os.replace(target, aside / f"{name}.{stamp}")
+        sidecar = policy_path(engine.settings.store, name)
+        if sidecar.exists():
+            os.replace(sidecar, aside / f"{sidecar.name}.{stamp}")
         engine.state.audit("retired", now, caller=caller, name=name)
     return {"name": name, "revoked": [g.id for g in revoked]}
 
@@ -218,6 +255,9 @@ def dispatch(
                 own_only=not admin,
             ),
         )
+    elif op in USE_OPS:
+        _poll(engine, out)
+        out.update(use(engine, op, payload, caller))
     elif op == "put":
         out.update(_put(engine, payload, caller))
     elif op == "retire":

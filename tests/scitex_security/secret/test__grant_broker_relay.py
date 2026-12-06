@@ -137,7 +137,7 @@ def test_a_client_name_written_into_the_request_is_replaced_by_the_relay(fleet):
     _approve(keeper)
     host_a.cli("grant-status")
     forged = {
-        "v": 1,
+        "v": 2,
         "op": "read",
         "agent": "agent-a",
         "name": "tmp-token",
@@ -184,7 +184,7 @@ def test_a_keeper_that_does_not_know_the_relay_account_refuses_every_host(keeper
     # Act
     answer = host_a.raw(
         {
-            "v": 1,
+            "v": 2,
             "op": "request",
             "agent": "agent-a",
             "name": "tmp-token",
@@ -226,7 +226,7 @@ def test_the_relay_passes_nothing_on_unless_the_keeper_bound_its_client(said):
     # Act
     relay(
         sockdir / "k.sock",
-        io.BytesIO(b'{"v": 1, "op": "status", "agent": "agent-a"}\n'),
+        io.BytesIO(b'{"v": 2, "op": "status", "agent": "agent-a"}\n'),
         out,
         client="host-a",
     )
@@ -251,7 +251,7 @@ def test_the_socket_refuses_an_admin_operation_from_a_uid_that_is_not_admin(ge):
     engine = ge.engine()
     before = (ge.store / "tmp-token.gpg").read_bytes()
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-    message = {"v": 1, "op": "retire", "agent": "agent-a", "name": "tmp-token"}
+    message = {"v": 2, "op": "retire", "agent": "agent-a", "name": "tmp-token"}
     theirs.sendall(json.dumps(message).encode() + b"\n")
     # Act
     _answer(engine, ours, {"allowed": None, "relay": set(), "admin": {0}})
@@ -283,7 +283,7 @@ def test_the_relay_passes_only_client_operations(fleet, message):
     keeper, _host_a, host_b = fleet
     before = (keeper.ge.store / "tmp-token.gpg").read_bytes()
     # Act
-    answer = host_b.raw(dict(message, v=1, agent="agent-a"))
+    answer = host_b.raw(dict(message, v=2, agent="agent-a"))
     # Assert
     assert (
         answer["ok"],

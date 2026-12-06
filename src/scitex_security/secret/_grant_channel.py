@@ -84,6 +84,8 @@ class Ask:
     answer_within_s: int
     #: Names of the factors the answer must satisfy (``_grant_factor``).
     factors: tuple = ("code",)
+    #: What the grant permits, from the secret's use policy ('' = release).
+    use: str = ""
 
 
 @dataclass(frozen=True)
@@ -125,7 +127,12 @@ def notice_data(ask: Ask) -> dict:
         "title": f"secret {stem} for {ask.agent}, {ttl}?",
         "questions": [
             {
-                "text": f"Release secret '{stem}' to agent {ask.agent} for {ttl}?",
+                "text": (
+                    f"Let agent {ask.agent} use secret '{stem}' for {ttl}, "
+                    "without receiving it?"
+                    if ask.use
+                    else f"Release secret '{stem}' to agent {ask.agent} for {ttl}?"
+                ),
                 "options": [
                     approve,
                     'deny: reply "NO", or do not answer',
@@ -134,6 +141,11 @@ def notice_data(ask: Ask) -> dict:
             }
         ],
         "running": [
+            *(
+                [f"allowed use (set when the secret was stored): {ask.use}"]
+                if ask.use
+                else []
+            ),
             f"reason given by the agent: {ask.reason}",
             f"asked from {ask.host}; unanswered requests lapse after "
             f"{format_ttl(ask.answer_within_s)}; approve only if you expected this",

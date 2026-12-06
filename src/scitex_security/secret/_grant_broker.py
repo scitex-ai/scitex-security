@@ -26,10 +26,15 @@ Who a caller is -- never taken from the request
     The ``agent`` field in a request is a label the caller chose. It tells
     requests apart; it is never what access is decided on.
 
-Protocol (version 1): one JSON object on one line each way.
+Protocol (version 2): one JSON object on one line each way.
 
-    {"v": 1, "op": "request", "agent": "a", "name": "x", "reason": "...", "ttl": "30m"}
+    {"v": 2, "op": "request", "agent": "a", "name": "x", "reason": "...", "ttl": "30m"}
     {"ok": true, "grant": {...}}            {"ok": false, "error": "...", "notes": [...]}
+
+Version 2 adds the agent-blind operations ``http.forward`` (``name``,
+``method``, ``path``, ``query``, ``headers``, ``body_b64``) and
+``ssh.certify`` (``name``, ``public_key``), see ``_grant_use``. A version 1
+request gets a refusal that says which side to upgrade; nothing else.
 
 With no socket and no relay configured the same operations run in the
 calling process, which is then its own keeper and its own administrator.
@@ -54,16 +59,54 @@ from ._grant_engine import GrantEngine
 from ._grant_model import Caller, check_agent
 from ._grant_ops import CLIENT_OPS, dispatch
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
+#: The release (of this package) that introduced the current protocol.
+PROTOCOL_SINCE = "0.7.0"
 #: A stored ciphertext travels base64 in one line (administrators only).
 MAX_LINE = 2 * MAX_SECRET_BYTES
-#: Nothing a client may send needs more than this.
-MAX_CLIENT_LINE = 64 * 1024
+#: Nothing a client may send needs more than this (an HTTP body of 1 MiB,
+#: base64, plus the request around it).
+MAX_CLIENT_LINE = 2 * 1024 * 1024
 #: Seconds a caller has to send its request, in total.
 REQUEST_DEADLINE_S = 15.0
 _CLIENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 #: What the relay passes on, per field. Everything else is dropped.
-_CLIENT_FIELDS = ("op", "agent", "name", "reason", "ttl", "target", "all", "dry_run")
+_CLIENT_FIELDS = (
+    "op",
+    "agent",
+    "name",
+    "reason",
+    "ttl",
+    "target",
+    "all",
+    "dry_run",
+    # agent-blind use (protocol 2)
+    "method",
+    "path",
+    "query",
+    "headers",
+    "body_b64",
+    "public_key",
+)
+
+
+def version_refusal(request: Any, who: str) -> Optional[SecretError]:
+    """A clear refusal for a request in another protocol version."""
+    if isinstance(request, dict) and request.get("v") == PROTOCOL_VERSION:
+        return None
+    got = request.get("v") if isinstance(request, dict) else None
+    if isinstance(got, int) and got < PROTOCOL_VERSION:
+        return SecretError(
+            f"unsupported request: protocol {got}; this {who} speaks protocol "
+            f"{PROTOCOL_VERSION}",
+            [
+                f"  update scitex-security on the asking host to {PROTOCOL_SINCE} "
+                "or later"
+            ],
+        )
+    return SecretError(
+        f"unsupported request (this {who} speaks protocol {PROTOCOL_VERSION})"
+    )
 
 
 def check_client(name: Optional[str]) -> str:
@@ -134,10 +177,9 @@ def _answer(engine: GrantEngine, conn: socket.socket, roles: dict) -> None:
         admin = uid in roles["admin"] and not from_relay
         limit = MAX_LINE if admin else MAX_CLIENT_LINE
         request = json.loads(_read_line(conn, limit, REQUEST_DEADLINE_S) or b"{}")
-        if not isinstance(request, dict) or request.get("v") != PROTOCOL_VERSION:
-            raise SecretError(
-                f"unsupported request (this keeper speaks protocol {PROTOCOL_VERSION})"
-            )
+        refusal = version_refusal(request, "keeper")
+        if refusal is not None:
+            raise refusal
         op = str(request.get("op") or "")
         agent = check_agent(request.get("agent"))
         if from_relay:
@@ -279,11 +321,15 @@ def _decode(raw: bytes) -> dict:
         raise SecretError("the keeper sent an unreadable answer") from None
     if not isinstance(answer, dict) or not answer.get("ok"):
         answer = answer if isinstance(answer, dict) else {}
-        raise SecretError(
-            str(answer.get("error") or "the keeper refused"),
-            list(answer.get("notes") or []),
-            int(answer.get("code") or 1),
-        )
+        error = str(answer.get("error") or "the keeper refused")
+        notes = list(answer.get("notes") or [])
+        if error.startswith("unsupported request") and not notes:
+            # An older keeper or relay: it cannot know what this client needs.
+            notes = [
+                f"  this client speaks protocol {PROTOCOL_VERSION}; update "
+                f"scitex-security on the keeper to {PROTOCOL_SINCE} or later"
+            ]
+        raise SecretError(error, notes, int(answer.get("code") or 1))
     return answer
 
 
@@ -402,10 +448,9 @@ def relay(
         request = json.loads(line or b"{}")
     except ValueError:
         raise SecretError("the request is not JSON") from None
-    if not isinstance(request, dict) or request.get("v") != PROTOCOL_VERSION:
-        raise SecretError(
-            f"unsupported request (this relay speaks protocol {PROTOCOL_VERSION})"
-        )
+    refusal = version_refusal(request, "relay")
+    if refusal is not None:
+        raise refusal
     op = str(request.get("op") or "")
     if op not in CLIENT_OPS:
         raise SecretError(f"{op or '(nothing)'}: not available through the relay")
@@ -420,6 +465,7 @@ def relay(
 
 
 __all__ = [
+    "PROTOCOL_SINCE",
     "PROTOCOL_VERSION",
     "call",
     "call_relay",

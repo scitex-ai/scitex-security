@@ -232,7 +232,7 @@ def test_another_protocol_version_is_refused(keeper):
     answer = json.loads(conn.makefile("rb").readline())
     conn.close()
     # Assert
-    assert (answer["ok"], "protocol 1" in answer["error"]) == (False, True)
+    assert (answer["ok"], "protocol 2" in answer["error"]) == (False, True)
 
 
 def test_garbage_on_the_socket_does_not_stop_the_keeper(keeper):

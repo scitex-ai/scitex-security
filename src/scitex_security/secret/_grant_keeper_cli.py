@@ -159,12 +159,13 @@ def relay_cmd(socket_path, client, agent) -> None:
 
       restrict,from="203.0.113.7",command="... relay-grants --socket S --client host-a" ssh-ed25519 ...
 
-    Only request, grant-status, read-granted and revoke of the client's own
-    grants pass; storing and retiring secrets stay on the keeper host.
+    Only request, grant-status, read-granted, revoke of the client's own
+    grants and the agent-blind uses (http.forward, ssh.certify) pass;
+    storing and retiring secrets stay on the keeper host.
 
     \b
     Example:
-      $ echo '{"v": 1, "op": "status", "agent": "a"}' | scitex-security secret relay-grants --socket PATH --client host-a
+      $ echo '{"v": 2, "op": "status", "agent": "a"}' | scitex-security secret relay-grants --socket PATH --client host-a
     """
     from ._grant_broker import relay
 
@@ -176,7 +177,13 @@ def relay_cmd(socket_path, client, agent) -> None:
     except (SecretError, ConfigError, OSError) as exc:
         # The client reads stdout as protocol: refuse in the protocol too.
         message = exc.message if isinstance(exc, SecretError) else str(exc)
-        sys.stdout.write(json.dumps({"ok": False, "error": message}) + "\n")
+        notes = [
+            n if isinstance(n, str) else n[1]
+            for n in (exc.notes if isinstance(exc, SecretError) else ())
+        ]
+        sys.stdout.write(
+            json.dumps({"ok": False, "error": message, "notes": notes}) + "\n"
+        )
         sys.stdout.flush()
         sys.exit(1)
 

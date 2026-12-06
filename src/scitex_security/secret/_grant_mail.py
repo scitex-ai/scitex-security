@@ -86,6 +86,9 @@ TEXT = {
     "en": {
         "title": "secret {name} for {agent}, {ttl}?",
         "question": "Release secret '{name}' to agent {agent} for {ttl}?",
+        "question_use": "Let agent {agent} use secret '{name}' for {ttl}, "
+        "without receiving it?",
+        "use": "allowed use (set when the secret was stored): {use}",
         "approve": 'approve: reply "OK {code}" on the first line',
         "approve_totp": 'approve: reply "OK {code} 123456" on the first line '
         "(123456 = the code your authenticator app shows now)",
@@ -98,6 +101,9 @@ TEXT = {
     "ja": {
         "title": "秘密 {name} を {agent} に {ttl} 貸し出しますか",
         "question": "秘密「{name}」を {agent} に {ttl} 貸し出しますか？",
+        "question_use": "秘密「{name}」を {agent} に {ttl} 使わせますか"
+        "（値そのものは渡しません）？",
+        "use": "許される使い方（保管時に設定）: {use}",
         "approve": "承認: 返信の1行目に「OK {code}」と書く",
         "approve_totp": "承認: 返信の1行目に「OK {code} 123456」と書く"
         "（123456 は認証アプリに今表示されている6桁）",
@@ -152,15 +158,17 @@ def compose(ask: Ask, language: str) -> "tuple[str, str]":
         "reason": ask.reason,
         "host": ask.host,
         "window": span(ask.answer_within_s),
+        "use": getattr(ask, "use", ""),
     }
     approve = words["approve_totp" if "totp" in ask.factors else "approve"]
     lines = [
         "■ NEEDS YOU",
-        "1. " + words["question"].format(**fields),
+        "1. " + words["question_use" if fields["use"] else "question"].format(**fields),
         "   A) " + approve.format(**fields),
         "   B) " + words["deny"],
         "   " + words["recommend"],
         "",
+        *([words["use"].format(**fields)] if fields["use"] else []),
         words["reason"].format(**fields),
         words["where"].format(**fields),
         "",
