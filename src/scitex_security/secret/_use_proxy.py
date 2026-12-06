@@ -2,27 +2,29 @@
 # -*- coding: utf-8 -*-
 # File: src/scitex_security/secret/_use_proxy.py
 
-"""A local base URL for SDKs: ``http://127.0.0.1:PORT/<capability>`` -> keeper.
+"""A local endpoint for SDKs that forwards each request through the keeper.
 
-Most provider SDKs take a base-URL override. Pointed here, each of their
-requests becomes one ``http.forward`` call to the keeper, which adds the
-credential; the SDK is configured with a dummy key. This process holds no
-secret either: it only translates. But it does act on the grant of whoever
-started it, so it only answers that person:
+Pointed here, each request becomes one ``http.forward`` call to the keeper,
+which adds the credential; the client is configured with a dummy key. This
+process holds no secret: it only translates. It acts on the grant of
+whoever started it, so it must answer that user only.
 
-* the base URL carries a random 128-bit capability, printed only on this
-  process's stdout and compared in constant time;
-* the ``Host`` header must name this proxy's own loopback address (a web
-  page that rebinds a name to 127.0.0.1 sends its own name);
-* on Linux the connecting socket's owner is looked up in ``/proc/net/tcp``
-  and must be this process's Unix user;
-* it binds to loopback only, accepts origin-form requests only, refuses
-  CONNECT and chunked request bodies, and passes at most :data:`MAX_BODY`
-  bytes.
+Default: a **Unix socket** in a new 0700 directory owned by the user. The
+kernel tells the proxy who connects (``SO_PEERCRED``); a connection from
+any other Unix user is refused, and a platform without ``SO_PEERCRED``
+refuses to start (fail closed). Use it with ``curl --unix-socket PATH`` or
+an HTTP client that can talk to a Unix socket.
 
-Anyone who learns the base URL AND runs as the same Unix user can still use
-the grant through it while it lives: that is the same trust the grant
-already gives that account.
+``--tcp``: for clients that need a TCP base URL. It binds loopback only,
+on a random port, and requires a key in the ``X-Scitex-Proxy-Key`` header
+on every request, compared in constant time. The key is written to a 0600
+file in the 0700 directory and is never part of a URL (URLs end up in
+process lists and shell histories). The Host header must name the proxy's
+own address. TCP connections carry no kernel identity, so in this mode the
+key is the barrier: keep the file private.
+
+Both modes accept origin-form requests only, refuse CONNECT and chunked
+request bodies, and pass at most :data:`MAX_BODY` bytes.
 """
 
 from __future__ import annotations
@@ -32,38 +34,33 @@ import http.server
 import json
 import os
 import secrets
+import shutil
 import socket
+import socketserver
+import struct
+import tempfile
 from pathlib import Path
 from typing import Optional
 
 from ._common import SecretError
 
 MAX_BODY = 1024 * 1024
-LOOPBACK = ("127.0.0.1", "::1")
+KEY_HEADER = "X-Scitex-Proxy-Key"
+#: Short base: a Unix socket path is limited to about 108 bytes.
+SOCKET_BASE = "/tmp" if Path("/tmp").is_dir() else None
 
 
-def _peer_uid(client: "tuple", server_port: int, family: int) -> Optional[int]:
-    """The Unix user owning the client end of a loopback TCP connection, from
-    ``/proc/net/tcp`` / ``tcp6`` (None when it cannot be found)."""
-    client_port = int(client[1])
-    want_local = f"{client_port:04X}"
-    want_remote = f"{server_port:04X}"
-    files = ["/proc/net/tcp6", "/proc/net/tcp"]
-    for name in files:
-        try:
-            lines = Path(name).read_text().splitlines()[1:]
-        except OSError:
-            continue
-        for line in lines:
-            parts = line.split()
-            if len(parts) < 8:
-                continue
-            local, remote, uid = parts[1], parts[2], parts[7]
-            if local.rsplit(":", 1)[1] == want_local and (
-                remote.rsplit(":", 1)[1] == want_remote
-            ):
-                return int(uid)
-    return None
+def _peer_uid(conn: socket.socket) -> Optional[int]:
+    """The connecting process's Unix user, from the kernel (None if unknown)."""
+    if not hasattr(socket, "SO_PEERCRED"):
+        return None
+    try:
+        raw = conn.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+        )
+    except OSError:
+        return None
+    return struct.unpack("3i", raw)[1]
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -71,9 +68,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     name: str = ""
     agent: Optional[str] = None
-    capability: str = ""
-    hosts: "tuple[str, ...]" = ()
-    check_peer: bool = True
+    key: str = ""  # TCP mode only
+    hosts: "tuple[str, ...]" = ()  # TCP mode only
+
+    def address_string(self) -> str:  # a Unix socket has no client address
+        return "local"
 
     def log_message(self, fmt, *args):  # the keeper audits; stay quiet
         return
@@ -89,24 +88,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
 
     def _caller_ok(self) -> Optional[str]:
-        """Why this request is not from the proxy's owner, or None."""
-        host = (self.headers.get("Host") or "").strip().lower()
-        if host not in self.hosts:
-            return "wrong Host"
-        if self.check_peer:
-            uid = _peer_uid(
-                self.client_address,
-                self.server.server_address[1],
-                self.server.address_family,
-            )
-            if uid != os.getuid():
-                return "not this proxy's user"
-        prefix = "/" + self.capability
-        given = self.path.split("/", 2)[1] if self.path.startswith("/") else ""
-        if not hmac.compare_digest(given.encode(), self.capability.encode()):
-            return "unknown base URL"
-        if self.path != prefix and not self.path.startswith(prefix + "/"):
-            return "unknown base URL"
+        if self.key:  # TCP: the key header and our own Host
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host not in self.hosts:
+                return "wrong Host"
+            given = self.headers.get(KEY_HEADER) or ""
+            if not hmac.compare_digest(given.encode(), self.key.encode()):
+                return f"missing or wrong {KEY_HEADER}"
+            return None
+        if _peer_uid(self.connection) != os.getuid():  # Unix socket: the kernel
+            return "not this proxy's user"
         return None
 
     def _forward(self) -> None:
@@ -115,8 +106,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         why = self._caller_ok()
         if why is not None:
             return self._refuse(403, why)
-        path = self.path[len(self.capability) + 1 :] or "/"
-        if not path.startswith("/") or path.startswith("//"):
+        if not self.path.startswith("/") or self.path.startswith("//"):
             return self._refuse(400, "origin-form requests only (GET /path)")
         if self.headers.get("Transfer-Encoding"):
             return self._refuse(411, "send a Content-Length, not chunked bodies")
@@ -127,17 +117,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if size < 0 or size > MAX_BODY:
             return self._refuse(413, f"request body over {MAX_BODY} bytes")
         body = self.rfile.read(size) if size else b""
-        path, _, query = path.partition("?")
+        path, _, query = self.path.partition("?")
+        headers = [
+            (k, v) for k, v in self.headers.items() if k.lower() != KEY_HEADER.lower()
+        ]
         try:
-            r = http(
-                self.name,
-                self.command,
-                path,
-                query=query,
-                headers=list(self.headers.items()),
-                body=body,
-                agent=self.agent,
-            )
+            r = http(self.name, self.command, path, query=query, headers=headers,
+                     body=body, agent=self.agent)  # fmt: skip
         except NoGrantError as exc:
             return self._refuse(403, exc.message)
         except SecretError as exc:
@@ -156,49 +142,54 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._refuse(405, "not a general proxy")
 
 
-def make_server(
-    name: str,
-    bind: str = "127.0.0.1",
-    port: int = 0,
-    agent: Optional[str] = None,
-    capability: Optional[str] = None,
-) -> "tuple[http.server.ThreadingHTTPServer, str]":
-    """(server, base URL) forwarding to the keeper for ``name``; not yet
-    serving. The base URL carries the capability."""
-    if bind not in LOOPBACK:
-        raise SecretError("serve-proxy binds to loopback only (127.0.0.1 or ::1)")
-    capability = capability or secrets.token_urlsafe(16)
-    cls = http.server.ThreadingHTTPServer
-    if ":" in bind:
-        cls = type("Server6", (cls,), {"address_family": socket.AF_INET6})
-    server = cls((bind, port), _Handler)
-    real = server.server_address[1]
-    shown = f"[{bind}]" if ":" in bind else bind
-    hosts = (f"{shown}:{real}", f"localhost:{real}")
-    server.RequestHandlerClass = type(
-        "Handler",
-        (_Handler,),
-        {
-            "name": name,
-            "agent": agent,
-            "capability": capability,
-            "hosts": hosts,
-            "check_peer": Path("/proc/net/tcp").exists(),
-        },
-    )
+class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def private_dir() -> Path:
+    """A new directory only this user can enter."""
+    d = Path(tempfile.mkdtemp(prefix="scitex-proxy-", dir=SOCKET_BASE))
+    os.chmod(d, 0o700)
+    return d
+
+
+def make_server(name: str, agent: Optional[str] = None, tcp: bool = False,
+                directory: Optional[Path] = None):  # fmt: skip
+    """(server, where, directory). ``where`` is the socket path, or for TCP
+    the base URL; in TCP mode the key is in ``directory/key``."""
+    directory = directory or private_dir()
+    handler = {"name": name, "agent": agent}
+    if not tcp:
+        if not hasattr(socket, "SO_PEERCRED"):
+            raise SecretError("serve-proxy needs SO_PEERCRED (Linux) for its Unix socket; "
+                              "use --tcp with the key header instead")  # fmt: skip
+        path = directory / "proxy.sock"
+        server = _UnixServer(str(path), type("Handler", (_Handler,), handler))
+        os.chmod(path, 0o600)
+        return server, str(path), directory
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    key = secrets.token_urlsafe(24)
+    key_file = directory / "key"
+    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(f"{KEY_HEADER}: {key}\n")  # a header line: curl -H @FILE
+    handler.update(key=key, hosts=(f"127.0.0.1:{port}", f"localhost:{port}"))
+    server.RequestHandlerClass = type("Handler", (_Handler,), handler)
     server.daemon_threads = True
-    return server, f"http://{shown}:{real}/{capability}"
+    return server, f"http://127.0.0.1:{port}", directory
 
 
-def serve(name: str, bind: str, port: int, agent, on_ready) -> None:
-    server, url = make_server(name, bind, port, agent)
-    on_ready(url)
+def serve(name: str, agent, tcp: bool, on_ready) -> None:
+    server, where, directory = make_server(name, agent, tcp)
+    on_ready(where, directory)
     try:
         server.serve_forever(poll_interval=0.5)
     finally:
         server.server_close()
+        shutil.rmtree(directory, ignore_errors=True)
 
 
-__all__ = ["make_server", "serve"]
+__all__ = ["KEY_HEADER", "make_server", "serve"]
 
 # EOF

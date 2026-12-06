@@ -388,3 +388,17 @@ def test_the_private_agent_dies_with_a_killed_keeper(ge):
     subprocess.run(["rm", "-rf", os.path.dirname(sock)], capture_output=True)
     # Assert
     assert alive is False
+
+
+def test_the_ca_key_leaves_memory_as_soon_as_the_signature_returns(ge):
+    # Arrange
+    from scitex_security.secret._use_ssh import _agent_holding
+
+    key = new_key(ge.root / "short-ca", "dummy-ca").read_bytes()
+    # Act
+    with _agent_holding(key) as env:
+        sock = env["SSH_AUTH_SOCK"]
+    time.sleep(0.5)
+    left = subprocess.run(["pgrep", "-f", sock], capture_output=True).stdout.split()
+    # Assert
+    assert left == []

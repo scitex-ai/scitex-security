@@ -83,8 +83,8 @@ class HttpResponse:
     reason: str
     headers: List[Tuple[str, str]]
     body: bytes
-    #: Copies of the credential the keeper removed from the response.
-    redacted: int = 0
+    #: What the policy lets through: status, json_fields or body.
+    response_mode: str = "status"
     #: Request headers the keeper did not pass on (not on its list).
     dropped_headers: List[str] = field(default_factory=list)
 
@@ -131,7 +131,7 @@ def http(
         reason=str(answer.get("reason") or ""),
         headers=[(str(k), str(v)) for k, v in answer.get("headers") or ()],
         body=base64.b64decode(answer.get("body_b64") or ""),
-        redacted=int(answer.get("redacted") or 0),
+        response_mode=str(answer.get("response_mode") or "status"),
         dropped_headers=list(answer.get("dropped_headers") or ()),
     )
 

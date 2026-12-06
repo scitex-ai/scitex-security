@@ -52,6 +52,7 @@ requests or return or mint credentials.
 from __future__ import annotations
 
 import base64
+import http
 import http.client
 import ipaddress
 import socket
@@ -62,9 +63,10 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Optional, Sequence, Tuple
 
 from ._common import SecretError
-from ._use_echo import MIN_SECRET, echo_forms, found, redact
+from ._use_echo import MIN_SECRET, echo_forms, found
 from ._use_http_check import Outgoing, Refused, check_request  # noqa: F401
 from ._use_policy import HttpUse
+from ._use_response import shape
 
 #: Response headers passed back (lower case); prefixes end with ``-``.
 PASSED_RESPONSE_HEADERS = frozenset(
@@ -120,6 +122,7 @@ INTERNAL_NETWORKS = tuple(
         "fec0::/10",  # site-local (deprecated)
         "2001::/32",  # Teredo
         "2002::/16",  # 6to4
+        "::ffff:0:0:0/96",  # IPv4-translated (SIIT)
     )
 )
 
@@ -164,7 +167,11 @@ def credential_value(use: HttpUse, token: str) -> str:
 def _internal(ip) -> bool:
     if ip.version == 6 and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
-    return not ip.is_global or any(ip in net for net in INTERNAL_NETWORKS)
+    return (
+        not ip.is_global
+        or ip.is_multicast
+        or any(ip in net for net in INTERNAL_NETWORKS)
+    )
 
 
 def _resolve_within(resolve, host: str, port: int, seconds: float):
@@ -273,21 +280,21 @@ def _read_body(resp, limit: int, deadline: float) -> bytes:
         chunks.append(block)
 
 
-def _response_headers(resp, forms) -> "tuple[list, int]":
-    out, hits = [], 0
+def _response_headers(resp, forms) -> list:
+    """The allow-listed headers; the whole reply is refused if they hold the
+    credential, alone or joined (nothing is redacted)."""
+    out = []
     for name, value in resp.getheaders():
         low = name.lower()
         if low in PASSED_RESPONSE_HEADERS or low.startswith(PASSED_RESPONSE_PREFIXES):
-            clean, n = redact(value.encode("latin-1", "replace"), forms)
-            hits += n
-            out.append([name, clean.decode("latin-1")])
-    # A token cut into pieces over several headers survives a per-header
-    # scan: look at the passed values joined, in order, and refuse.
+            out.append([name, value])
+    # One scan over the passed values joined in order covers each header and
+    # a token cut into pieces across several; any hit refuses the reply.
     joined = "".join(v for _, v in out).encode("latin-1", "replace")
     stripped = "".join(v.strip("<> \t\"'") for _, v in out).encode("latin-1", "replace")
     if found(joined, forms) or found(stripped, forms):
         raise SecretError("the credential was split across response headers; refused")
-    return out, hits
+    return out
 
 
 def forward(
@@ -345,8 +352,8 @@ def forward(
             body = _read_body(resp, limits.max_response_bytes, deadline)
             if body.startswith(COMPRESSED_MAGIC):
                 raise SecretError("the upstream sent a compressed body; refused")
-            headers, hits_h = _response_headers(resp, forms)
-            status, reason = resp.status, resp.reason
+            headers = _response_headers(resp, forms)
+            status = resp.status
         except ssl.SSLCertVerificationError:
             raise SecretError(
                 f"the certificate of {use.host} could not be verified; nothing was sent"
@@ -361,17 +368,21 @@ def forward(
     finally:
         watchdog.cancel()
         conn.close()
-    body, hits_b = redact(body, forms)
-    reason_clean, hits_r = redact(str(reason).encode("latin-1", "replace"), forms)
+    upstream_bytes = len(body)
+    body = shape(use.response, body, forms)  # the policy's response mode
+    try:
+        reason = http.HTTPStatus(status).phrase  # never the upstream's own text
+    except ValueError:
+        reason = ""
     return {
         "status": status,
-        "reason": reason_clean.decode("latin-1"),
+        "reason": reason,
         "headers": headers,
         "body_b64": base64.b64encode(body).decode("ascii"),
-        "redacted": hits_h + hits_b + hits_r,
+        "response_mode": use.response.mode,
         "dropped_headers": list(outgoing.dropped),
         "bytes_out": len(outgoing.body),
-        "bytes_in": len(body),
+        "bytes_in": upstream_bytes,
     }
 
 
@@ -384,7 +395,6 @@ __all__ = [
     "echo_forms",
     "forward",
     "pin_address",
-    "redact",
     "tls_context",
     "token_of",
 ]

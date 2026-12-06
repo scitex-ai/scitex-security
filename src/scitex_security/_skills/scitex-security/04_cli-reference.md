@@ -36,7 +36,7 @@ scitex-security --help
 | `scitex-security secret enroll-totp [--confirm CODE] [--replace] [--dry-run]` | Enrol the operator's authenticator app on the keeper (QR code on the terminal, once) |
 | `scitex-security secret encrypt --restricted -t NAME.gpg --policy FILE` | Store a restricted secret with its use policy (use only by default) |
 | `scitex-security secret exec-http NAME METHOD PATH [-H ...] [--data-file F]` | One HTTP request; the keeper adds the credential (body on stdout) |
-| `scitex-security secret serve-proxy NAME [--port N]` | Local base URL for SDKs, forwarding through the keeper |
+| `scitex-security secret serve-proxy NAME [--tcp]` | Local endpoint forwarding through the keeper: a Unix socket answering only your user (or loopback TCP with a key header) |
 | `scitex-security secret login-ssh NAME -- [ssh args]` | ssh with a throwaway key and a short-lived certificate from the keeper |
 | `scitex-security secret sign-ssh-key NAME KEY.pub` | Print a short-lived certificate for your own public key |
 | `scitex-security secret relay-grants --socket PATH` | SSH forced command: carry one request line to the keeper's socket |

@@ -23,7 +23,7 @@ from _use_fixtures import approve, body_of, keeper_engine, op, store
 from _use_upstream import TOKEN, http_policy, upstreams  # noqa: F401
 
 from scitex_security.secret import SecretError
-from scitex_security.secret._use_echo import echo_forms, redact
+from scitex_security.secret._use_echo import echo_forms, found
 
 NAME = "tmp-api"
 TEXT = TOKEN.decode()
@@ -71,7 +71,8 @@ def reflecting(ge, upstreams):
     [
         "hex", "HEX", "b64json", "entities", "hexentities", "uescape", "pctlower",
         "upper", "half", "utf16", "b32", "gzipfile", "gziptext", "ce-empty",
-        "split-link", "split3",
+        "split-link", "split3", "b64gzip", "gzipafterprefix", "entities0",
+        "charcodes",
     ],
 )  # fmt: skip
 def test_a_reflected_credential_never_reaches_the_agent(reflecting, form):
@@ -98,7 +99,23 @@ def test_a_transfer_coding_other_than_chunked_is_refused(reflecting):
     assert exc is not None and "transfer coding" in exc.message
 
 
-@pytest.mark.parametrize("form", ["gzipfile", "gziptext", "ce-empty", "split3"])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "gzipfile",
+        "gziptext",
+        "ce-empty",
+        "split3",
+        "b64gzip",
+        "gzipafterprefix",
+        "entities0",
+        "charcodes",
+        "gzipname",
+        "hex",
+        "upper",
+        "half",
+    ],
+)
 def test_unscannable_responses_are_refused_not_passed(reflecting, form):
     # Arrange
     engine = reflecting
@@ -138,15 +155,15 @@ def test_each_known_encoding_is_found_and_removed(encode):
     token = "dummy-Tok+en/abc=XYZ0123456789"
     blob = b"<<" + encode(token) + b">>"
     # Act
-    clean, hits = redact(blob, echo_forms(token, "Bearer " + token))
+    hit = found(blob, echo_forms(token, "Bearer " + token))
     # Assert
-    assert (hits >= 1, token[:16].lower().encode() in clean.lower()) == (True, False)
+    assert hit is True
 
 
 def test_ordinary_text_is_left_alone():
     # Arrange
     blob = b'{"zones": [{"id": "z1", "name": "example.org"}], "page": 1}'
     # Act
-    clean, hits = redact(blob, echo_forms(TEXT, "Bearer " + TEXT))
+    hit = found(blob, echo_forms(TEXT, "Bearer " + TEXT))
     # Assert
-    assert (clean, hits) == (blob, 0)
+    assert hit is False

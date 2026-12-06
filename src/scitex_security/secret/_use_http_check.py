@@ -49,6 +49,15 @@ PASSED_REQUEST_HEADERS = frozenset(
         "x-request-id",
     }
 )
+#: Request headers that change the method on many frameworks (refused).
+METHOD_OVERRIDE_HEADERS = frozenset(
+    {"x-http-method-override", "x-http-method", "x-method-override"}
+)
+#: The same names in a form or JSON body (Rails, Laravel, Symfony read them).
+_BODY_OVERRIDE = re.compile(
+    rb"""(?:^|[&;\s"'{,])(_method|x-http-method-override|x-http-method|x-method-override)\s*["']?\s*[=:]""",
+    re.IGNORECASE,
+)
 #: Query parameter names that change the method on many frameworks.
 FORBIDDEN_QUERY_NAMES = frozenset(
     {"_method", "x-http-method-override", "x-http-method", "x-method-override"}
@@ -185,6 +194,8 @@ def check_request(use: HttpUse, request: Mapping, max_request_bytes: int) -> Out
     allowed = allowed_request_headers(use)
     kept, dropped = [], []
     for name, value in _header_pairs(request.get("headers")):
+        if name.lower() in METHOD_OVERRIDE_HEADERS:
+            raise Refused("headers: method-override headers are not allowed")
         (kept if name.lower() in allowed else dropped).append((name, value))
     try:
         body = base64.b64decode(str(request.get("body_b64") or ""), validate=True)
@@ -192,6 +203,8 @@ def check_request(use: HttpUse, request: Mapping, max_request_bytes: int) -> Out
         raise Refused("body_b64 is not base64") from None
     if len(body) > max_request_bytes:
         raise Refused(f"request body over {max_request_bytes} bytes")
+    if _BODY_OVERRIDE.search(body):
+        raise Refused("body: method-override fields (_method, ...) are not allowed")
     return Outgoing(
         method=method,
         path=path,

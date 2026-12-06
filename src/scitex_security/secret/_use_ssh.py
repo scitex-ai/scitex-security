@@ -131,6 +131,23 @@ def _agent_argv(sock: Path) -> list:
     return [_tool("ssh-agent"), "-a", str(sock), _tool("cat")]
 
 
+def _kill_holders(sock: Path) -> None:
+    """Kill this user's processes started for ``sock`` (the agent daemon
+    leaves the process group, so killing the group does not reach it)."""
+    me = os.getuid()
+    needle = str(sock).encode()
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if (
+                proc.stat().st_uid != me
+                or needle not in (proc / "cmdline").read_bytes()
+            ):
+                continue
+            os.kill(int(proc.name), signal.SIGKILL)
+        except (OSError, ValueError):
+            continue
+
+
 @contextlib.contextmanager
 def _agent_holding(key: bytes) -> Iterator[dict]:
     """An ``ssh-agent`` of our own, holding ``key`` (read from a pipe), for
@@ -170,6 +187,7 @@ def _agent_holding(key: bytes) -> Iterator[dict]:
             agent.stdin.close()
         except OSError:
             pass
+        _kill_holders(sock)  # the CA key leaves memory now, not at the next check
         try:
             os.killpg(agent.pid, signal.SIGTERM)
         except OSError:

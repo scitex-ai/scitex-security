@@ -98,7 +98,7 @@ class HttpBackend:
             "status": answer["status"],
             "bytes_out": answer["bytes_out"],
             "bytes_in": answer["bytes_in"],
-            "echoes_removed": answer["redacted"] or None,
+            "response_mode": answer["response_mode"],
             "ms": int((time.monotonic() - started) * 1000),
         }
         return answer

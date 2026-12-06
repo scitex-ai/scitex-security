@@ -156,7 +156,8 @@ def test_the_description_names_the_host_and_every_rule():
     assert text == (
         "BROAD (a ** rule reaches every path below it); "
         "HTTPS to https://api.example.org/v4 only: GET /zones/*, "
-        "PATCH /zones/*/dns_records/**; the agent never receives the value"
+        "PATCH /zones/*/dns_records/**; the agent gets only the status code and a few "
+        "headers; the agent never receives the value"
     )
 
 
@@ -246,3 +247,80 @@ def test_the_ssh_description_says_what_a_certificate_allows_and_what_revoke_does
     text = policy.describe()
     # Assert
     assert all(part in text for part in shown)
+
+
+def test_extensions_with_a_forced_command_need_an_explicit_flag():
+    # Arrange
+    data = {
+        "ssh_cert": {
+            "principals": ["a@b"],
+            "force_command": "uptime",
+            "extensions": ["permit-port-forwarding"],
+        }
+    }
+    # Act
+    message = _message(data)
+    # Assert
+    assert "allow_extensions_with_command" in message
+
+
+def test_the_question_lists_what_a_forced_command_certificate_also_allows():
+    # Arrange
+    policy = parse_policy(
+        {
+            "ssh_cert": {
+                "principals": ["a@b"],
+                "force_command": "uptime",
+                "extensions": ["permit-port-forwarding", "permit-pty"],
+                "allow_extensions_with_command": True,
+            }
+        }
+    )
+    # Act
+    text = policy.describe()
+    # Assert
+    assert ("ALSO allows" in text, "port forwarding" in text, "a terminal" in text) == (
+        True,
+        True,
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    "response,shown",
+    [
+        (None, "only the status code"),
+        (
+            {"mode": "json_fields", "fields": ["id", "name"]},
+            "only the JSON fields id, name",
+        ),
+        ({"mode": "body"}, "THE AGENT SEES THE FULL REPLY"),
+    ],
+)
+def test_the_question_says_how_much_of_the_reply_the_agent_sees(response, shown):
+    # Arrange
+    data = _http()
+    if response is not None:
+        data["http"]["response"] = response
+    # Act
+    text = parse_policy(data).describe()
+    # Assert
+    assert shown in text
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"mode": "everything"},
+        {"mode": "json_fields"},
+        {"mode": "json_fields", "fields": ["a b"]},
+        {"mode": "body", "fields": ["id"]},
+    ],
+)
+def test_bad_response_modes_are_refused(response):
+    # Arrange
+    data = _http(response=response)
+    # Act
+    message = _message(data)
+    # Assert
+    assert message.startswith("http.response")

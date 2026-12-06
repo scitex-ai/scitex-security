@@ -72,3 +72,23 @@ def keeper_engine(ge, ca=None, clock=None, **changes):
         settings["upstream_ca_file"] = ca.pem
     settings.update(changes)
     return ge.engine(channel, clock, **settings), channel, clock
+
+
+def unix_http(sock: str, method: str, path: str, headers=None) -> "tuple[int, bytes]":
+    """(status, body) of one HTTP request over a Unix socket."""
+    import http.client
+    import socket
+
+    class Conn(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(30)
+            self.sock.connect(sock)
+
+    conn = Conn("local")
+    try:
+        conn.request(method, path, headers=headers or {})
+        r = conn.getresponse()
+        return r.status, r.read()
+    finally:
+        conn.close()

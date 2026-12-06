@@ -21,7 +21,7 @@ import urllib.request
 import pytest
 from _grant_fixtures import ge  # noqa: F401
 from _grant_keeper_fixtures import keeper, start_keeper  # noqa: F401
-from _use_fixtures import store
+from _use_fixtures import store, unix_http
 from _use_upstream import TOKEN, contains_token, http_policy, upstreams  # noqa: F401
 
 NAME = "tmp-api"
@@ -110,24 +110,31 @@ def test_read_granted_of_a_use_only_secret_is_refused_by_the_keeper(blind_keeper
     )
 
 
-def test_the_keepers_audit_log_records_the_use_without_the_token(blind_keeper):
+def test_the_keepers_audit_log_records_uses_and_refusals_without_the_token(
+    blind_keeper,
+):
     # Arrange
     k, _ = blind_keeper
     k.agent("request", NAME, "--reason", REASON)
     k.approve()
-    # Act
+    # Act: one clean use, one reply that holds the credential (refused)
+    k.agent("exec-http", NAME, "GET", "/zones/z1")
     k.agent("exec-http", NAME, "GET", "/echo/headers")
     raw = (k.ge.state / "audit.jsonl").read_bytes()
     # Assert
-    used = [json.loads(line) for line in raw.splitlines() if b'"used"' in line]
-    assert (
-        [(r["method"], r["path"], r["status"]) for r in used],
-        used[0]["echoes_removed"] >= 1,
-        contains_token(raw),
-    ) == ([("GET", "/api/v1/echo/headers", 200)], True, False)
+    records = [json.loads(line) for line in raw.splitlines()]
+    used = [(r["path"], r["status"]) for r in records if r["event"] == "used"]
+    failed = [r["reason"] for r in records if r["event"] == "use-failed"]
+    assert (used, len(failed), contains_token(raw)) == (
+        [("/api/v1/zones/z1", 200)],
+        1,
+        False,
+    )
 
 
-def test_the_local_base_url_forwards_through_the_keeper(blind_keeper):
+def test_the_local_proxy_forwards_through_the_keeper_on_its_unix_socket(
+    blind_keeper,
+):
     # Arrange
     k, _ = blind_keeper
     k.agent("request", NAME, "--reason", REASON)
@@ -139,25 +146,15 @@ def test_the_local_base_url_forwards_through_the_keeper(blind_keeper):
         env=k.agent_env,
     )
     try:
-        base = proxy.stdout.readline().decode().strip()
+        sock = proxy.stdout.readline().decode().strip()
         # Act
-        with urllib.request.urlopen(f"{base}/echo/headers", timeout=20) as r:
-            body, code = r.read(), r.status
-        try:
-            urllib.request.urlopen(f"{base}/other", timeout=20)
-            refused = None
-        except urllib.error.HTTPError as exc:
-            refused = exc.code
+        ok = unix_http(sock, "GET", "/zones/z1")
+        other = unix_http(sock, "GET", "/other")
     finally:
         proxy.terminate()
         proxy.wait(timeout=10)
     # Assert
-    assert (code, b"Accept-Encoding" in body, contains_token(body), refused) == (
-        200,
-        True,
-        False,
-        400,
-    )
+    assert (ok, other[0]) == ((200, b'{"zone": "z1"}'), 400)
 
 
 # ---------------------------------------------------------------- relay

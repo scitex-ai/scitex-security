@@ -63,6 +63,7 @@ from typing import Any, Mapping, Optional, Tuple
 
 from ._common import SecretError
 from ._grant_model import format_ttl, parse_ttl
+from ._use_response import ResponseMode, parse_response
 
 POLICY_SUFFIX = ".policy.json"
 RELEASE_NEVER, RELEASE_GRANT = "never", "grant"
@@ -106,6 +107,13 @@ SSH_EXTENSIONS = (
     "permit-user-rc",
 )
 MAX_CERT_VALIDITY_S = 3600
+EXTENSION_WORDS = {
+    "permit-pty": "a terminal (pty)",
+    "permit-port-forwarding": "port forwarding (tunnels)",
+    "permit-agent-forwarding": "agent forwarding",
+    "permit-X11-forwarding": "X11 forwarding",
+    "permit-user-rc": "the user's ~/.ssh/rc (runs before any command)",
+}
 
 _HOST_RE = re.compile(
     r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*"
@@ -130,6 +138,7 @@ class HttpUse:
     allow: Tuple[Tuple[str, Tuple[str, ...], Optional[Tuple[str, ...]]], ...]
     pass_headers: Tuple[str, ...] = ()
     broad: bool = False
+    response: ResponseMode = ResponseMode()
 
     def origin(self) -> str:
         port = "" if self.port == 443 else f":{self.port}"
@@ -141,7 +150,10 @@ class HttpUse:
             for m, s, q in self.allow
         )
         broad = "BROAD (a ** rule reaches every path below it); " if self.broad else ""
-        return f"{broad}HTTPS to {self.origin()}{self.base} only: {rules}"
+        return (
+            f"{broad}HTTPS to {self.origin()}{self.base} only: {rules}; "
+            f"{self.response.describe()}"
+        )
 
     def allows(
         self, method: str, segments: Tuple[str, ...], names: Tuple[str, ...] = ()
@@ -264,6 +276,7 @@ def _http(section: Any) -> HttpUse:
         "allow",
         "pass_headers",
         "allow_broad",
+        "response",
     }
     if unknown:
         raise SecretError(f"http: unknown key(s): {', '.join(sorted(unknown))}")
@@ -294,6 +307,7 @@ def _http(section: Any) -> HttpUse:
         allow=allow,
         pass_headers=passed,
         broad=broad,
+        response=parse_response(section.get("response")),
     )
 
 
@@ -312,7 +326,11 @@ class SshCertUse:
             if self.source_addresses
             else ""
         )
-        ext = ", ".join(self.extensions) if self.extensions else "no forwarding, no pty"
+        ext = (
+            "ALSO allows " + ", ".join(EXTENSION_WORDS[e] for e in self.extensions)
+            if self.extensions
+            else "no forwarding, no pty"
+        )
         command = (
             f"only the command '{self.force_command}'"
             if self.force_command
@@ -334,6 +352,7 @@ def _ssh_cert(section: Any) -> SshCertUse:
         "extensions",
         "source_addresses",
         "force_command",
+        "allow_extensions_with_command",
     }
     if unknown:
         raise SecretError(f"ssh_cert: unknown key(s): {', '.join(sorted(unknown))}")
@@ -363,6 +382,16 @@ def _ssh_cert(section: Any) -> SshCertUse:
     command = str(section.get("force_command") or "")
     if len(command) > 512 or any(ord(c) < 32 or ord(c) > 126 for c in command):
         raise SecretError("ssh_cert.force_command: one printable line (at most 512)")
+    if (
+        command
+        and extensions
+        and section.get("allow_extensions_with_command") is not True
+    ):
+        raise SecretError(
+            "ssh_cert: with force_command, extensions (forwarding, pty, user rc) "
+            "would allow more than the command; set "
+            "allow_extensions_with_command: true to allow them anyway"
+        )
     return SshCertUse(
         force_command=command,
         principals=tuple(str(p) for p in principals),

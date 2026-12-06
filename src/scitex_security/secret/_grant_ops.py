@@ -57,6 +57,8 @@ from ._use_policy import (
 CLIENT_OPS = ("request", "status", "read", "revoke") + USE_OPS
 ADMIN_OPS = ("put", "retire", "ssh.krl")
 RETIRED_SUBDIR = ".retired"
+#: The last policy stored for each name; retire and cleanup leave it.
+HISTORY_SUBDIR = ".policy-history"
 OPERATOR_ONLY = "this operation is for the operator, on the keeper host itself"
 
 
@@ -166,6 +168,10 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
                 os.replace(work / "policy", sidecar)
             else:
                 sidecar.unlink(missing_ok=True)
+            history = _history_path(store, name)
+            history.parent.mkdir(exist_ok=True, mode=0o700)
+            (work / "history").write_bytes(encode_policy(policy))
+            os.replace(work / "history", history)
             os.replace(work / name, target)
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -202,19 +208,23 @@ def _check_use(policy, plain: bytes) -> dict:
     return {}
 
 
+def _history_path(store: Path, name: str) -> Path:
+    return store / HISTORY_SUBDIR / (name + POLICY_SUFFIX)
+
+
 def _retired_policy(store: Path, name: str):
-    """The use policy the name had when it was last retired, or None."""
-    aside = store / RETIRED_SUBDIR
-    kept = sorted(aside.glob(f"{name}{POLICY_SUFFIX}.*")) if aside.is_dir() else []
-    if not kept:
+    """The last policy stored under ``name`` (kept apart from .retired/, so
+    cleaning that up cannot make a use-only name releasable), or None."""
+    path = _history_path(store, name)
+    if not path.is_file():
         return None
     import json
 
     try:
-        return parse_policy(json.loads(kept[-1].read_bytes()))
+        return parse_policy(json.loads(path.read_bytes()))
     except (ValueError, SecretError):
         raise SecretError(
-            f"'{name}' was retired with a use policy that cannot be read; "
+            f"the last use policy of '{name}' cannot be read; "
             "store it again with an explicit --policy"
         ) from None
 

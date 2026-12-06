@@ -170,3 +170,46 @@ def test_each_path_check_refuses_on_its_own(path, reason):
     exc = refusal(canonical_path, path)
     # Assert
     assert reason in exc.message
+
+
+@pytest.mark.parametrize(
+    "body,ctype",
+    [
+        (b"name=x&_method=DELETE", "application/x-www-form-urlencoded"),
+        (b'{"_method": "DELETE"}', "application/json"),
+        (b"X-HTTP-Method-Override=PUT", "application/x-www-form-urlencoded"),
+    ],
+)
+def test_method_overrides_in_a_body_are_refused(body, ctype):
+    # Arrange
+    import base64
+
+    use = parse_policy(
+        {"http": {"upstream": "https://a.example", "allow": ["POST /items"]}}
+    ).http
+    request = {
+        "method": "POST",
+        "path": "/items",
+        "headers": [["Content-Type", ctype]],
+        "body_b64": base64.b64encode(body).decode(),
+    }
+    # Act
+    exc = refusal(check_request, use, request, 1024)
+    # Assert
+    assert "method-override" in exc.message
+
+
+def test_a_method_override_header_is_refused_not_just_dropped():
+    # Arrange
+    use = parse_policy(
+        {"http": {"upstream": "https://a.example", "allow": ["POST /items"]}}
+    ).http
+    request = {
+        "method": "POST",
+        "path": "/items",
+        "headers": [["X-HTTP-Method-Override", "DELETE"]],
+    }
+    # Act
+    exc = refusal(check_request, use, request, 1024)
+    # Assert
+    assert "method-override" in exc.message

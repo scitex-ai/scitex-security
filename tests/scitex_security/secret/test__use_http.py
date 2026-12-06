@@ -31,7 +31,6 @@ from scitex_security.secret._use_http import pin_address
 from scitex_security.secret._use_policy import policy_path
 
 NAME = "tmp-api"
-MARK = b"[REDACTED-BY-KEEPER]"
 
 
 @pytest.fixture
@@ -218,48 +217,68 @@ def test_the_question_shows_the_allowed_use(blind):
 
 
 # --------------------------------------------------------------- echoes
-def test_an_upstream_that_echoes_the_headers_does_not_leak_the_token(blind):
+@pytest.mark.parametrize("path", ["/echo/headers", "/echo/header-back", "/error"])
+def test_a_reply_holding_the_credential_is_refused_whole(blind, path):
+    # Arrange: in the body, in a passed header (Location), in an error page
+    engine, *_ = blind
+    # Act
+    exc = refusal(get, engine, path)
+    # Assert: nothing of it comes back, not even a redaction mark
+    assert (exc is not None, "refused" in exc.message) == (True, True)
+
+
+def test_only_allow_listed_headers_come_back(blind):
     # Arrange
     engine, *_ = blind
     # Act
-    answer = get(engine, "/echo/headers")
+    answer = get(engine, "/cookie")
     # Assert
-    assert (
-        answer["status"],
-        answer["redacted"] >= 1,
-        contains_token(body_of(answer)),
-        MARK in body_of(answer),
-    ) == (200, True, False, True)
-
-
-def test_the_credential_in_response_headers_is_dropped_or_removed(blind):
-    # Arrange
-    engine, *_ = blind
-    # Act
-    answer = get(engine, "/echo/header-back")
-    # Assert
-    headers = {k.lower(): v for k, v in answer["headers"]}
-    assert (
-        "x-echo-authorization" in headers,  # not on the passed list
-        "set-cookie" in headers,  # a session would outlive the grant
-        "x-ratelimit-remaining" in headers,
-        "REDACTED" in headers["location"],
-        contains_token(answer),
-    ) == (False, False, True, True, False)
-
-
-def test_an_error_page_that_dumps_the_request_is_cleaned(blind):
-    # Arrange
-    engine, *_ = blind
-    # Act
-    answer = get(engine, "/error")
-    # Assert
-    body = body_of(answer)
-    assert (answer["status"], contains_token(body), body.count(MARK) >= 3) == (
-        500,
+    headers = {k.lower() for k, _ in answer["headers"]}
+    assert ("set-cookie" in headers, "x-ratelimit-remaining" in headers) == (
         False,
         True,
     )
+
+
+@pytest.mark.parametrize(
+    "response,expected",
+    [
+        (None, b""),  # the default: status and headers only
+        ({"mode": "json_fields", "fields": ["zone"]}, b'{"zone": "z1"}'),
+        ({"mode": "json_fields", "fields": ["missing"]}, b"{}"),
+        ({"mode": "body"}, b'{"zone": "z1"}'),
+    ],
+)
+def test_the_policy_decides_how_much_of_the_reply_the_agent_gets(
+    ge, upstreams, response, expected
+):
+    # Arrange
+    ca, good, *_ = upstreams
+    engine, channel, _ = keeper_engine(ge, ca)
+    policy = http_policy(good.port)
+    policy["http"].pop("response")
+    if response is not None:
+        policy["http"]["response"] = response
+    store(ge, engine, NAME, TOKEN, policy)
+    approve(engine, channel, NAME)
+    # Act
+    answer = get(engine, "/zones/z1")
+    # Assert
+    assert (answer["status"], body_of(answer)) == (200, expected)
+
+
+def test_a_json_field_holding_the_credential_is_refused(ge, upstreams):
+    # Arrange: the echo endpoint returns the request headers as JSON fields
+    ca, good, *_ = upstreams
+    engine, channel, _ = keeper_engine(ge, ca)
+    policy = http_policy(good.port)
+    policy["http"]["response"] = {"mode": "json_fields", "fields": ["Authorization"]}
+    store(ge, engine, NAME, TOKEN, policy)
+    approve(engine, channel, NAME)
+    # Act
+    exc = refusal(get, engine, "/echo/headers")
+    # Assert
+    assert exc is not None and "credential" in exc.message
 
 
 def test_a_compressed_body_is_refused_because_it_cannot_be_checked(blind):
@@ -433,6 +452,8 @@ def _resolver(*addresses):
         ("::1",),
         ("::ffff:127.0.0.1",),
         ("fd00::1",),
+        ("::ffff:0:7f00:1",),  # IPv4-translated
+        ("ff02::1",),  # multicast
         ("64:ff9b::7f00:1",),  # NAT64 of 127.0.0.1
         ("64:ff9b:1::a00:1",),
         ("::7f00:1",),  # IPv4-compatible

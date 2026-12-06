@@ -118,6 +118,18 @@ def _reflect(form: str, token: bytes, auth: str):
         return gzip.compress(token), [("Content-Type", "text/plain")]
     if form == "ce-empty":  # an empty Content-Encoding
         return gzip.compress(token), [("Content-Encoding", "")]
+    if form == "b64gzip":  # base64 of gzip, inside JSON
+        return json.dumps(
+            {"log": base64.b64encode(gzip.compress(auth.encode())).decode()}
+        ).encode()
+    if form == "gzipafterprefix":  # compressed, not at the start
+        return b"LOG:" + gzip.compress(token)
+    if form == "entities0":  # zero-padded HTML entities
+        return "".join(f"&#{c:05d};" for c in token).encode()
+    if form == "charcodes":  # a JSON array of character codes
+        return json.dumps(list(token)).encode()
+    if form == "gzipname":  # labelled compressed, body plain (no magic)
+        return b"plain text, no credential", [("Content-Type", "application/gzip")]
     if form == "split3":  # cut in three pieces, each too short to match alone
         t = len(token) // 3
         parts = [token[:t], token[t : 2 * t], token[2 * t :]]
@@ -246,6 +258,15 @@ class Upstream:
                     )
                     self.close_connection = True
                     return None
+                if tail == "/cookie":  # session state and a harmless header
+                    return self._send(
+                        200,
+                        b"{}",
+                        [
+                            ("Set-Cookie", "session=dummy-session; Secure"),
+                            ("X-RateLimit-Remaining", "99"),
+                        ],
+                    )
                 if tail == "/post":
                     return self._send(
                         201,
@@ -308,8 +329,12 @@ def http_policy(port: int, **changes) -> dict:
             "GET /slow",
             "GET /slowheaders",
             "POST /post",
+            "GET /cookie",
+            "GET /reflect/*",
         ],
         "allow_broad": True,
+        # the tests look at bodies; the default would return none
+        "response": {"mode": "body"},
     }
     section.update(changes)
     return {"http": section}

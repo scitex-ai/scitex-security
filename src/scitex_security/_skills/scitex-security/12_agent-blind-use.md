@@ -12,7 +12,7 @@ stored with a **use policy**. The keeper then does the sensitive step itself:
 
 | Kind | The keeper | The agent gets |
 |---|---|---|
-| `http` | adds the credential header and forwards ONE request to the ONE upstream in the policy, over verified TLS | the response, with every copy of the credential it can find removed |
+| `http` | adds the credential header and forwards ONE request to the ONE upstream in the policy, over verified TLS | the status and a few headers; a declared part of the body only if the policy says so |
 | `ssh_cert` | signs the agent's throwaway public key with the CA key it holds | a certificate for the policy's principals, valid minutes, never past the grant |
 
 Each use needs an approved grant (request, the operator's `OK <code>
@@ -34,6 +34,9 @@ http:
     - GET /zones ?name,page                         # only these query parameters
     - GET /zones/*                                  # * = one path segment
     - PATCH /zones/*/dns_records/*
+  response:                                         # what the agent gets back
+    mode: json_fields                               # status (default) | json_fields | body
+    fields: [success, result.id, result.name]
 # release: never                                    # the default when a use is declared
 ```
 
@@ -41,10 +44,23 @@ http:
 scitex-security secret encrypt --restricted -t cf-dns.gpg -f token.txt --policy cf-dns.yaml
 ```
 
-**Choosing the allow-list is the real control.** The keeper removes copies of
-the credential it can recognise from responses, but it cannot recognise a
-provider that hashes the token, shows a few characters of it, encrypts it or
-mixes it into other text. So never allow an endpoint that:
+**What the agent gets back is declared, not guessed.** No search for the
+credential in an arbitrary reply can be complete (it can be compressed,
+encoded or transformed), so by default a use returns only the status code
+and a few allow-listed headers:
+
+| `response.mode` | The agent gets | The question says |
+|---|---|---|
+| `status` (default) | status code and allow-listed headers | "only the status code and a few headers" |
+| `json_fields` | only the listed fields of a JSON reply (dotted paths; plain values only) | "only the JSON fields ..." |
+| `body` | the whole reply | "THE AGENT SEES THE FULL REPLY" |
+
+Whatever is returned is still scanned as a backstop; a reply holding the
+credential in a known form, or compressed data anywhere, is refused as a
+whole (nothing is "redacted", which would tell the agent what matched).
+
+**Choosing the allow-list is the other control.** Never allow an endpoint
+that:
 
 - reflects the request (debug, echo or "whoami" endpoints, webhook testers,
   request logs, error pages that dump headers);
@@ -79,7 +95,8 @@ storing a retired name again without it, keeps the last policy.
    -> recommend: B
 
 allowed use (set when the secret was stored): HTTPS to https://api.cloudflare.com/client/v4
-only: GET /zones ?name,page, GET /zones/*, PATCH /zones/*/dns_records/*; the agent never receives the value
+only: GET /zones ?name,page, GET /zones/*, PATCH /zones/*/dns_records/*; the agent gets only the JSON
+fields success, result.id, result.name; the agent never receives the value
 reason given by the agent: update the staging A record
 ```
 
@@ -93,15 +110,17 @@ from the agent.
 scitex-security secret request cf-dns --reason "update the staging A record" --ttl 30m
 scitex-security secret exec-http cf-dns GET '/zones?name=example.org'
 scitex-security secret exec-http cf-dns PATCH /zones/Z1/dns_records/R1 -H 'Content-Type: application/json' --data-file rec.json
-scitex-security secret serve-proxy cf-dns &      # prints http://127.0.0.1:PORT/<key>: the SDK base URL
+scitex-security secret serve-proxy cf-dns &      # prints a Unix socket path
 scitex-security secret login-ssh deploy-staging -- deploy@staging.example.org uptime
 scitex-security secret sign-ssh-key deploy-staging ~/.ssh/tmp.pub > ~/.ssh/tmp-cert.pub
 ```
 
-`serve-proxy` answers only requests whose path starts with the random key in
-its base URL, whose `Host` is its own loopback address, and (on Linux) that
-come from the same Unix user. Anyone with the base URL and that user's
-access can use the grant through it, so keep the URL private.
+`serve-proxy` listens on a Unix socket in a new 0700 directory and answers
+only your own Unix user, as the kernel reports it (`curl --unix-socket PATH
+http://local/zones`). For clients that need a TCP URL, `--tcp` binds
+127.0.0.1 on a random port and prints the URL and a 0600 key file; each
+request must carry that file as a header (`curl -H @FILE ...`). Never put
+the key on a command line or in a URL.
 
 ```python
 from scitex_security.secret import use, NoGrantError
@@ -138,7 +157,7 @@ sudo -u scitex-grants jq -c 'select(.event=="used" or .event=="use-refused" or .
 
 `used` records carry who (`by_agent`, `by_host` = relay client), which secret
 and grant, `op`, and for HTTP `method`, `host`, `path`, `query_names` (the
-parameter names only), `status`, `bytes_out`, `bytes_in`, `echoes_removed`,
+parameter names only), `status`, `bytes_out`, `bytes_in`, `response_mode`,
 `ms`; for SSH `principals`, `valid_s`, `serial`, `key_type`. Never headers,
 bodies, query values or the secret. Every failed use has a `use-failed`
 record.
@@ -153,19 +172,20 @@ form is what is sent); CR/LF and other control characters; method-override
 headers and query parameters; agent-supplied framing and auth headers; plain
 HTTP; wildcard, address, numeric or user-info upstreams; DNS rebinding and
 global-looking internal addresses; unverified or misnamed certificates;
-redirects (never followed); compressed or transfer-coded responses (refused);
-echoes of the token in bodies and headers (raw, URL, JSON, `\u`, HTML
-entities, hex, UTF-16, base32, base64 at any alignment, any case, half or
-more of the token; split across headers: refused); `Set-Cookie`; oversized or
-slow responses; one caller stalling the keeper; another local user or a web
-page using the local proxy; SSH certificates for other principals, after the
+redirects (never followed); compressed or transfer-coded replies and
+compressed data anywhere in a returned body (refused); the token in returned
+headers or bodies in many encodings (refused, never redacted); `Set-Cookie`;
+oversized or slow responses; one caller, or idle connections, stalling the
+keeper or locking out the operator; another local user using the local
+proxy; SSH certificates for other principals, after the
 grant, with forwarding or commands the policy does not allow, for weak or
 mislabelled keys; the CA key outliving a killed keeper in a stray agent;
 core dumps of the keeper.
 
 Not protected: while the grant lives the agent can do whatever the allowed
-paths, commands or principals permit; a provider that transforms the token
-(hashes it, shows part of it, encrypts it) is not detected; an SSH
+paths, commands or principals permit; with `response: {mode: body}`, a
+provider that transforms the token (hashes it, shows part of it, encrypts
+it) is not detected; an SSH
 certificate issued before a revoke works until it expires unless targets
 load the revocation list; root on the keeper host holds every secret.
 

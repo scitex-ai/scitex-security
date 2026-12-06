@@ -69,8 +69,54 @@ MAX_LINE = 2 * MAX_SECRET_BYTES
 MAX_CLIENT_LINE = 2 * 1024 * 1024
 #: Seconds a caller has to send its request, in total.
 REQUEST_DEADLINE_S = 15.0
-#: Connections answered at once; more are told the keeper is busy.
+#: Client connections answered at once; more are told the keeper is busy.
 MAX_CONNECTIONS = 16
+#: Client connections one Unix user may hold at once (a relay account: all).
+MAX_PER_USER = 4
+#: Connections kept for administrators (status, revoke), whatever clients do.
+ADMIN_RESERVED = 4
+#: Seconds a client has to send the first byte of its request.
+FIRST_BYTE_S = 2.0
+
+
+class Admission:
+    """Who may open a connection now. Administrators have a pool of their
+    own, so idle or slow clients can never lock the operator out; each
+    other Unix user may hold at most :data:`MAX_PER_USER` connections."""
+
+    def __init__(self, admin_uids, relay_uids, total=MAX_CONNECTIONS,
+                 per_user=MAX_PER_USER, reserved=ADMIN_RESERVED):  # fmt: skip
+        self.admin = set(admin_uids) - set(relay_uids)
+        self.relay = set(relay_uids)
+        self.total, self.per_user, self.reserved = total, per_user, reserved
+        self._lock = threading.Lock()
+        self._admins = 0
+        self._clients: dict = {}
+
+    def admit(self, uid: int):
+        """A ticket for :meth:`release`, or None when the caller must wait."""
+        with self._lock:
+            if uid in self.admin:
+                if self._admins >= self.reserved:
+                    return None
+                self._admins += 1
+                return ("admin", uid)
+            mine = self._clients.get(uid, 0)
+            cap = self.total if uid in self.relay else self.per_user
+            if mine >= cap or sum(self._clients.values()) >= self.total:
+                return None
+            self._clients[uid] = mine + 1
+            return ("client", uid)
+
+    def release(self, ticket) -> None:
+        with self._lock:
+            kind, uid = ticket
+            if kind == "admin":
+                self._admins -= 1
+            else:
+                self._clients[uid] -= 1
+
+
 _CLIENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 #: What the relay passes on, per field. Everything else is dropped.
 _CLIENT_FIELDS = (
@@ -137,14 +183,20 @@ def uids(users: Iterable) -> Set[int]:
 
 # -------------------------------------------------------------------- server
 def _read_line(
-    conn: socket.socket, limit: int = MAX_LINE, within: float = 300.0
+    conn: socket.socket,
+    limit: int = MAX_LINE,
+    within: float = 300.0,
+    first_within: Optional[float] = None,
 ) -> bytes:
     """One line from ``conn``: at most ``limit`` bytes, ``within`` seconds in
     total (a caller that trickles bytes does not get more time)."""
     deadline = time.monotonic() + within
+    first = time.monotonic() + first_within if first_within else None
     chunks, size = [], 0
     while True:
         left = deadline - time.monotonic()
+        if first is not None and not chunks:
+            left = min(left, first - time.monotonic())
         if left <= 0:
             raise SecretError("request took too long")
         conn.settimeout(left)
@@ -178,7 +230,10 @@ def _answer(engine: GrantEngine, conn: socket.socket, roles: dict) -> None:
         from_relay = uid in roles["relay"]
         admin = uid in roles["admin"] and not from_relay
         limit = MAX_LINE if admin else MAX_CLIENT_LINE
-        request = json.loads(_read_line(conn, limit, REQUEST_DEADLINE_S) or b"{}")
+        request = json.loads(
+            _read_line(conn, limit, REQUEST_DEADLINE_S, None if admin else FIRST_BYTE_S)
+            or b"{}"
+        )
         refusal = version_refusal(request, "keeper")
         if refusal is not None:
             raise refusal
@@ -257,12 +312,12 @@ def _busy(conn: socket.socket) -> None:
         conn.close()
 
 
-def _serve_one(engine, conn, roles, slots) -> None:
+def _serve_one(engine, conn, roles, admission, ticket) -> None:
     try:
         with conn:
             _answer(engine, conn, roles)
     finally:
-        slots.release()
+        admission.release(ticket)
 
 
 def _claim_socket(path: Path) -> None:
@@ -324,7 +379,7 @@ def serve(
 
     sweep_stale_agents()
     engine.use_limiter = UseLimiter(engine.settings.max_concurrent_uses)
-    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+    admission = Admission(roles["admin"], roles["relay"])
     engine.state.prepare()
     records = engine.state.verify_audit()  # a broken record stops the keeper
     stop = stop or threading.Event()
@@ -357,11 +412,17 @@ def serve(
                         complained = exc.message
                         warn(complained)
                 continue
-            if not slots.acquire(blocking=False):
+            try:
+                ticket = admission.admit(_peer(conn)[0])
+            except OSError:
+                ticket = None
+            if ticket is None:
                 _busy(conn)
                 continue
             threading.Thread(
-                target=_serve_one, args=(engine, conn, roles, slots), daemon=True
+                target=_serve_one,
+                args=(engine, conn, roles, admission, ticket),
+                daemon=True,
             ).start()
     finally:
         server.close()

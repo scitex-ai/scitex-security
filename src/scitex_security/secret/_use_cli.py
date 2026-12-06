@@ -96,10 +96,8 @@ def http_cmd(
         say(f"HTTP {r.status} {r.reason}")
         for k, v in r.headers:
             say(f"{k}: {v}")
-    if r.redacted:
-        warn(
-            f"the keeper removed {r.redacted} copy(ies) of the credential from the response"
-        )
+    if r.response_mode == "status":
+        warn("this secret returns only the status and headers (policy response mode)")
     if r.dropped_headers:
         warn(f"not passed on by the keeper: {', '.join(r.dropped_headers)}")
     sys.stdout.buffer.write(r.body)
@@ -168,33 +166,39 @@ def ssh_certify_cmd(name, public_key, agent) -> None:
 @click.command("serve-proxy")
 @click.argument("name")
 @click.option(
-    "--bind", default="127.0.0.1", show_default=True, help="Loopback address."
+    "--tcp",
+    is_flag=True,
+    help="Serve on 127.0.0.1 (random port) instead of a Unix socket; every "
+    "request must then carry the key header from the printed key file.",
 )
-@click.option("--port", default=0, show_default=True, help="Port (0 = any free one).")
 @click.option("--agent", default=None, help=_AGENT_HELP)
-def serve_proxy_cmd(name, bind, port, agent) -> None:
-    """Serve a local base URL that forwards every request through the keeper.
+def serve_proxy_cmd(name, tcp, agent) -> None:
+    """Serve a local endpoint that forwards every request through the keeper.
 
-    For SDKs: set their base URL to the printed address and their API key
-    to any dummy value. Stops on Ctrl-C or SIGTERM.
+    Default: a Unix socket in a new 0700 directory, answering only your own
+    Unix user (checked by the kernel). stdout is the socket path. With
+    --tcp, stdout is the base URL and the key file's path; send the file as
+    a header (curl -H @FILE), never put the key on a command line. Stops on
+    Ctrl-C or SIGTERM.
 
     \b
     Example:
-      $ scitex-security secret serve-proxy cf-dns --port 8787 &
-      $ curl http://127.0.0.1:8787/zones
+      $ SOCK=$(scitex-security secret serve-proxy cf-dns &)   # or read its first line
+      $ curl --unix-socket "$SOCK" http://local/zones
+      $ scitex-security secret serve-proxy cf-dns --tcp       # prints URL, then key file
+      $ curl -H @"$KEYFILE" http://127.0.0.1:PORT/zones
     """
     from ._use_proxy import serve
 
-    def ready(url: str) -> None:
-        click.echo(url)
+    def ready(where: str, directory) -> None:
+        click.echo(where)
+        if tcp:
+            click.echo(str(directory / "key"))
         sys.stdout.flush()
-        say(
-            f"forwarding -> keeper ({name}); Ctrl-C stops. The base URL above "
-            "carries a key: whoever has it can use your grant, so keep it private."
-        )
+        say(f"forwarding -> keeper ({name}); Ctrl-C stops")
 
     try:
-        serve(name, bind, port, agent, ready)
+        serve(name, agent, tcp, ready)
     except KeyboardInterrupt:
         pass
     except (SecretError, ConfigError, OSError) as exc:

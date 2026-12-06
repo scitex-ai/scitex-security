@@ -39,7 +39,10 @@ RevokedKeys /etc/ssh/scitex-revoked.krl             # see "Revoking SSH access"
 ```
 
 Without `force_command` a certificate allows **any command** as the
-principal's account; the approval question says so.
+principal's account; the approval question says so. With `force_command`,
+extensions are refused (a tunnel or `~/.ssh/rc` would do more than the
+command) unless the policy also sets `allow_extensions_with_command: true`;
+the question then lists each one ("ALSO allows port forwarding ...").
 
 ## Revoking SSH access
 
