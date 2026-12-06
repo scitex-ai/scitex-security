@@ -130,6 +130,7 @@ def test_unscannable_responses_are_refused_not_passed(reflecting, form):
         lambda t: t.encode("utf-16-le"),
         lambda t: t.encode("utf-16-be"),
         lambda t: base64.b32encode(t.encode()),
+        lambda t: t[::-1].encode(),
     ],
 )
 def test_each_known_encoding_is_found_and_removed(encode):

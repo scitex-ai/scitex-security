@@ -19,7 +19,7 @@ credential header value:
   larger encoded blob (for example a base64-encoded JSON dump of the
   request headers) is found too;
 * any run of at least ``max(12, len/2)`` characters of the token, raw or
-  hex, so half a token is removed as well.
+  hex, so half a token is removed as well; the token reversed.
 
 What it cannot catch, stated plainly: a provider that hashes the token,
 shows a few characters of it, encrypts or compresses it, or interleaves it
@@ -96,6 +96,7 @@ def echo_forms(token: str, value: str) -> List[bytes]:
     for text in {token, value}:
         forms.update(_forms_of(text))
     forms.update(_runs(token))
+    forms.add(token[::-1].encode())  # reversed
     return sorted(
         {f.lower() for f in forms if len(f) >= MIN_SECRET}, key=len, reverse=True
     )
