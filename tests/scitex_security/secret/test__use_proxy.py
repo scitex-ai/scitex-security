@@ -193,3 +193,15 @@ def test_tcp_mode_refuses_a_forged_host_even_with_the_key(tcp_proxy):
     status = _get(f"{base}/zones/z1", headers)
     # Assert
     assert (status, good.seen()) == (403, [])
+
+
+def test_stopping_the_proxy_removes_its_private_directory(granted):
+    # Arrange
+    k, _ = granted
+    proxy, (sock,) = _serve(k)
+    directory = os.path.dirname(sock)
+    # Act
+    proxy.terminate()
+    proxy.wait(timeout=10)
+    # Assert
+    assert os.path.exists(directory) is False

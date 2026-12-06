@@ -35,6 +35,7 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import socket
 import socketserver
 import struct
@@ -182,12 +183,18 @@ def make_server(name: str, agent: Optional[str] = None, tcp: bool = False,
 
 def serve(name: str, agent, tcp: bool, on_ready) -> None:
     server, where, directory = make_server(name, agent, tcp)
+
+    def stop(*_):  # SIGTERM ends it like Ctrl-C, so the directory is removed
+        raise SystemExit(0)
+
+    previous = signal.signal(signal.SIGTERM, stop)
     on_ready(where, directory)
     try:
         server.serve_forever(poll_interval=0.5)
     finally:
         server.server_close()
         shutil.rmtree(directory, ignore_errors=True)
+        signal.signal(signal.SIGTERM, previous)
 
 
 __all__ = ["KEY_HEADER", "make_server", "serve"]
