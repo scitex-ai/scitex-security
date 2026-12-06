@@ -36,11 +36,51 @@ class ConfigError(Exception):
     """The selected config file is missing or is not a YAML mapping."""
 
 
-def _project_config(cwd: Path) -> Optional[Path]:
-    for parent in [cwd] + list(cwd.parents):
-        if (parent / ".git").exists():
-            return parent / ".scitex" / "security" / CONFIG_FILENAME
+def git_root_above(start: Path, *, require_dir: bool = False) -> Optional[Path]:
+    """Return the nearest directory at or above ``start`` holding ``.git``.
+
+    A directory this process may not search (a service account below
+    another user's mode-700 home, say) cannot be inspected; it is treated
+    as holding no ``.git`` and the walk goes on to its parents, instead of
+    failing on the ``PermissionError`` pathlib raises there.
+
+    Parameters
+    ----------
+    start : Path
+        First directory to inspect (normally an absolute, resolved path).
+    require_dir : bool
+        Accept only a ``.git`` directory (not a worktree's ``.git`` file).
+
+    Returns
+    -------
+    Path or None
+        The repository root, or ``None`` when no inspectable ancestor has one.
+    """
+    for parent in [start, *start.parents]:
+        marker = parent / ".git"
+        try:
+            found = marker.is_dir() if require_dir else marker.exists()
+        except OSError:
+            continue
+        if found:
+            return parent
     return None
+
+
+def cwd_or_none() -> Optional[Path]:
+    """The resolved current directory, or ``None`` if it cannot be read
+    (deleted, or not searchable by this process)."""
+    try:
+        return Path.cwd().resolve()
+    except OSError:
+        return None
+
+
+def _project_config(cwd: Optional[Path]) -> Optional[Path]:
+    root = git_root_above(cwd) if cwd is not None else None
+    if root is None:
+        return None
+    return root / ".scitex" / "security" / CONFIG_FILENAME
 
 
 def _user_config(environ: Mapping[str, str]) -> Path:
@@ -81,7 +121,7 @@ def find_config_path(
             if not path.is_file():
                 raise ConfigError(f"config file not found: {path}")
             return path
-    project = _project_config((cwd or Path.cwd()).resolve())
+    project = _project_config(cwd.resolve() if cwd is not None else cwd_or_none())
     if project is not None and project.is_file():
         return project
     user = _user_config(env)

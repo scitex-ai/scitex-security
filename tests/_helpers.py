@@ -21,9 +21,11 @@ The module gives the test suite two things:
 
 from __future__ import annotations
 
+import os
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional
 
 
@@ -218,6 +220,7 @@ __all__ = [
     "FakeFormatReport",
     "make_called_process_error",
     "swap_attrs",
+    "unsearchable_cwd",
 ]
 
 
@@ -225,3 +228,26 @@ def _conftest_import_anchor() -> None:
     """No-op anchor so ``tests/_helpers.py`` is reachable from any
     test directory through ``from tests._helpers import ...``."""
     return None
+
+
+@contextmanager
+def unsearchable_cwd(tmp_path: Path, locked: str = "cwd") -> Iterator[Path]:
+    """Run the block with a current directory this process cannot search.
+
+    Real filesystem, no fakes: ``tmp_path/locked-home/work`` becomes the
+    cwd, then ``locked`` (``"cwd"`` = ``work``, ``"parent"`` =
+    ``locked-home``) is set to mode 000, as when a service account runs
+    below another user's mode-700 home. Permissions and cwd are restored
+    on exit. Root ignores the mode, so callers skip when ``geteuid() == 0``.
+    """
+    work = tmp_path / "locked-home" / "work"
+    work.mkdir(parents=True)
+    target = work if locked == "cwd" else work.parent
+    before = os.getcwd()
+    os.chdir(work)
+    target.chmod(0)
+    try:
+        yield work
+    finally:
+        target.chmod(0o700)
+        os.chdir(before)

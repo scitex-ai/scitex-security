@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A command run from a directory the process cannot search (a service account below another user's mode-700 home, or a deleted cwd) no longer fails with `Permission denied: '<dir>/.git'`. The upward `.git` walks (config project scope, local-state project root, the keyring-in-checkout check) treat an unreadable directory as holding no `.git` and go on, so the user scope applies.
+- `secret enroll-totp` runs on a keeper whose config names its socket (`secret_grants.socket`). It is refused only on a client: a relay is configured, or a socket is configured with no approval `channel`.
+
 ### Added (0.6.0)
 
 - Approval factors for secret grants (`secret_grants.factors`, default `[code, totp]`). An answer must satisfy every factor. `totp` is a 6-digit code from the operator's authenticator app (RFC 6238): `secret enroll-totp` creates the secret on the keeper and shows it once as a QR code, `--confirm CODE` activates it. A step is accepted once and only if newer than every earlier one; five wrong codes in ten minutes lock the factor. The approval answer becomes `OK <code> <authenticator code>`, so reading or forging the operator's mail no longer approves. Other factors plug in as `package.module:factory`.
