@@ -27,73 +27,83 @@ scitex-security secret retire dns-admin        # close grants, move the cipherte
 | State | Entered when | Leaves by |
 |---|---|---|
 | `pending` | `request` sent the operator one question with a one-time code | answer, lapse (`approval_window`), revoke |
-| `approved` | a verified reply whose first line is `OK <code>` | TTL (starts at approval), revoke |
+| `approved` | a verified reply whose first line satisfies every approval factor: by default `OK <code> <authenticator code>` | TTL (starts at approval), revoke |
 | `denied` | a verified `NO`, or 3 wrong codes | final |
 | `expired` | not answered in time, or TTL over | final |
-| `revoked` | `revoke` / `retire` (anyone who can reach the keeper) | final |
+| `revoked` | `revoke` (a caller's own grants; an administrator, anyone's), `retire`, or the stored secret changed after the request | final |
 | `failed` | the question could not be sent | final |
 
-`read-granted` works only for the Unix user and agent name that asked, while
-the grant is `approved`. It prints to a pipe only (a terminal is refused
-unless `--force-tty`) and has no file output: a copy on disk would outlive
-the grant.
+`read-granted` works only for the caller identity that asked (below), while
+the grant is `approved`, for the content that was stored when it was asked, and
+by default once (`max_reads: 1`; `0` = until it expires). It prints to a pipe
+only (a terminal is refused unless `--force-tty`) and has no file output: a
+copy on disk would outlive the grant. The keeper decrypts into memory, never
+into a file.
+
+## Who a caller is
+
+Never what the request says. The keeper takes it from the transport:
+
+| Caller | Identity the grant is bound to | May do |
+|---|---|---|
+| through the relay | the `--client NAME` of the forced command, i.e. the SSH key the keeper's administrator installed | request, grant-status (own), read-granted, revoke (own) |
+| a local user on the keeper host | its Unix user (from the kernel) | the same |
+| administrator: the keeper's own account, root, `admin_users` | its Unix user | also: see and revoke everyone's grants, `encrypt --restricted` (store, `--replace`), `retire` |
+
+The `agent` name in a request is a label the caller chose. It tells requests
+apart and is shown to the operator; access is never decided on it.
 
 ## Limits (each refusal is audited)
 
 - Nothing is requestable until its name matches `allow`; `deny` wins.
 - `max_ttl` (default 1h; never above 24h), `default_ttl` 30m.
-- `max_pending` 3 open questions and `max_requests_per_hour` 5 per Unix user;
-  one live grant per caller and secret.
+- `max_pending` 1 open question keeper-wide (the authenticator code is not tied
+  to one request, so two open questions would let an answer be moved between
+  them); `max_pending_per_client` 1; `max_requests_per_hour` 5 per client; one
+  live grant per caller and secret.
+- A stored ciphertext must be encrypted to exactly the pinned keys
+  (`recipient_fingerprints`, else the keeper's own key directory): one recipient
+  more or fewer is refused.
 - The reason is one line of 10 to 160 characters without control characters.
   The operator sees it marked as the agent's words.
 
-## Keeper
+## Approval factors
+
+A factor decides what an answer must prove. All configured factors must
+accept the same answer (`secret_grants.factors`, default `[code, totp]`).
+
+| Factor | Proves | Notes |
+|---|---|---|
+| `code` | the answer belongs to this grant | the one-time code sent with the question; anyone who can read the question knows it. Always required |
+| `totp` | the answerer holds the operator's authenticator app | RFC 6238, 6 digits, 30 s steps. The secret exists only on the keeper, so reading or forging the operator's mail is not enough |
+| `package.module:factory` | whatever it implements (`name`, `unready()`, `verify()`) | e.g. a passkey factor |
 
 ```bash
-scitex-security secret serve-grants --socket /run/scitex-grants/keeper.sock [--allow-uid N] [--dry-run]
+scitex-security secret enroll-totp                  # on the keeper, on a terminal: shows the QR code ONCE
+scitex-security secret enroll-totp --confirm 123456 # activates it with one code from the app
 ```
 
-Run it as a dedicated, locked account whose `GNUPGHOME` alone holds the
-restricted key. Clients reach it through the socket
-(`$SCITEX_SECURITY_GRANTS_SOCKET` or `secret_grants.socket`); the keeper takes
-the caller's Unix user and process id from the kernel, never from the message.
-The agent name is the caller's own claim inside that Unix user.
+- A request is refused while a factor is not ready (no authenticator enrolled).
+- An authenticator step is accepted once, and only if newer than every step
+  accepted before; it is used up even when the mailed code was wrong.
+- Window: `totp_max_age` back (default `5m`, because the answer travels by mail
+  and is read at the next poll) and one step ahead. `totp_max_age: 30s` gives
+  the strict RFC window.
+- Five wrong authenticator codes in ten minutes lock the factor for that time.
+  Ten in 24 hours lock it until the operator runs `secret enroll-totp --unlock`
+  on the keeper; the channel tells him when that happens.
+- With `factors: [code]` the code in the question alone approves. The `mail`
+  channel refuses to run that way.
 
-With no socket configured the calling process is its own keeper. That is
-bookkeeping (ask, record, expire), not a barrier: the caller holds the key.
+## Keeper, relay and approval channels
 
-## Approval channels
-
-The keeper acts only on a reply the channel marks `verified`, and only on its
-first line. A channel has two operations (contract version 1):
-
-| Operation | Meaning |
-|---|---|
-| `ask(Ask)` | put the question in front of the operator; raise on failure |
-| `replies(since)` | return `Reply(event_id, reply_id, verified, text)`; `verified` only when the channel itself established that the operator answered this very question |
-
-```yaml
-# ~/.scitex/security/config.yaml (the keeper's)
-secret_grants:
-  allow: ["tmp-*", "dns-admin"]
-  deny: []
-  max_ttl: 1h
-  channel: command            # or "package.module:factory"
-  channel_options:
-    ask:     [send-notice, --agent, "{agent}", --event-id, "{event_id}", --notice-file, "{notice_file}"]
-    replies: [list-replies, --since-minutes, "{since_minutes}"]
-```
-
-`command` runs two programs. `ask` gets a scitex-notification `notice` (JSON,
-kind NEEDS-YOU, one question; the recommended answer is always "deny") in a
-private temp file that is wiped afterwards. `replies` prints one JSON object
-per line: `{"event_id", "reply_id", "verified", "text"}`; only the JSON value
-`true` verifies, and an unreadable line is an error.
+Running the keeper, the relay for other hosts, and how the operator is asked
+(`mail`, `command`, plug-ins): [11_secret-grant-keeper.md](11_secret-grant-keeper.md).
 
 ## Audit
 
 `<state>/audit.jsonl` (0600), one record per event: `stored`, `requested`,
-`asked`, `request-refused`, `approved`, `reply-ignored`, `denied`, `released`,
+`asked`, `request-refused`, `approved`, `reply-ignored`, `totp-enrolled`, `totp-confirmed`, `denied`, `released`,
 `read-refused`, `expired`, `revoked`, `retired`, `failed`. Each record names
 the SHA-256 of the previous line (`prev`); `GrantState.verify_audit()` finds an
 edited, removed or inserted record. No record holds a code or a secret.
@@ -106,6 +116,8 @@ edited, removed or inserted record. No record holds a code or a secret.
 | restricted store | `SCITEX_SECURITY_RESTRICTED_STORE` | `store` | `~/.scitex/security/restricted/store` |
 | keeper public keys | `SCITEX_SECURITY_RESTRICTED_RECIPIENTS` | `recipients` | `~/.scitex/security/restricted/recipients/<name>/{fingerprint,public.asc}` |
 | keeper socket | `SCITEX_SECURITY_GRANTS_SOCKET` | `socket` | unset |
+| relay to a remote keeper | `SCITEX_SECURITY_GRANTS_RELAY` | `relay` | unset |
+| authenticator secret and replay state | | | `<state>/totp.json` (0600, keeper only) |
 | caller name | `SCITEX_SECURITY_AGENT_ID`, then `SCITEX_CARDS_AGENT_ID` | | login name; `--agent` overrides |
 
 ## What it does not protect against

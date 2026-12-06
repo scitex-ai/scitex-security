@@ -33,6 +33,8 @@ scitex-security --help
 | `scitex-security secret revoke [GRANT\|NAME] [--all --yes] [--dry-run]` | Close live grants now |
 | `scitex-security secret retire NAME` | Close a restricted secret's grants and set its ciphertext aside |
 | `scitex-security secret serve-grants --socket PATH [--allow-uid N] [--dry-run]` | Run the grant keeper (as a dedicated account) |
+| `scitex-security secret enroll-totp [--confirm CODE] [--replace] [--dry-run]` | Enrol the operator's authenticator app on the keeper (QR code on the terminal, once) |
+| `scitex-security secret relay-grants --socket PATH` | SSH forced command: carry one request line to the keeper's socket |
 | `scitex-security list-python-apis` | List public Python API surface |
 | `scitex-security skills list` | List bundled agent skill files |
 | `scitex-security skills install` | Install skills into `~/.scitex/dev/skills/` |

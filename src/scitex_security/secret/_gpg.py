@@ -183,4 +183,78 @@ def decrypt_file(
     )
 
 
+def decrypt_bytes(enc_file: Path, limit: int) -> bytes:
+    """Decrypt ``enc_file`` into memory, never onto disk.
+
+    The plaintext comes through a pipe and at most ``limit`` bytes are
+    read: gpg is killed as soon as it sends more, so a crafted ciphertext
+    (a compression bomb) can fill neither the disk nor memory.
+    """
+    proc = subprocess.Popen(
+        [
+            gpg_binary(),
+            "--quiet",
+            "--batch",
+            "--decrypt",
+            str(enc_file),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        data = proc.stdout.read(limit + 1)
+        if len(data) > limit:
+            proc.kill()
+            raise SecretError(f"decryption exceeds {limit} bytes; refusing")
+        proc.stdout.close()
+        if proc.wait() != 0:
+            raise SecretError(f"Decryption FAILED for {enc_file}.")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    if not data:
+        raise SecretError(f"Decryption produced an EMPTY secret for {enc_file}.")
+    return data
+
+
+def encrypted_to(enc_file: Path) -> List[str]:
+    """Key ids (upper-case hex) the ciphertext is encrypted to, from gpg's
+    machine-readable status lines; nothing is decrypted. A hidden recipient
+    shows as all zeros."""
+    proc = subprocess.run(
+        [
+            gpg_binary(),
+            "--batch",
+            "--list-only",
+            "--status-fd",
+            "1",
+            "--decrypt",
+            str(enc_file),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    out = []
+    for line in proc.stdout.decode(errors="replace").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[:2] == ["[GNUPG:]", "ENC_TO"]:
+            out.append(parts[2].upper())
+    return out
+
+
+def encryption_keyids(fingerprint: str) -> List[str]:
+    """Key ids of the encryption-capable (sub)keys of ``fingerprint``."""
+    proc = run_gpg("--batch", "--with-colons", "--list-keys", fingerprint)
+    out = []
+    for line in proc.stdout.decode(errors="replace").splitlines():
+        f = line.split(":")
+        if f[0] in ("pub", "sub") and len(f) > 11 and "e" in f[11]:
+            out.append(f[4].upper())
+    return out
+
+
 # EOF

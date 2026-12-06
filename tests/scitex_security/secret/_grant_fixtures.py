@@ -30,6 +30,7 @@ from _secret_fixtures import CLEAN_ENV_DROP, SRC, _gpg, _new_key
 
 from scitex_security.secret._grant_channel import Ask, ChannelError, Reply
 from scitex_security.secret._grant_engine import GrantEngine
+from scitex_security.secret._grant_factor import TotpStore, totp
 from scitex_security.secret._grant_model import Caller, GrantSettings, show_code
 
 CHANNEL_CMD = Path(__file__).with_name("_grant_channel_cmd.py")
@@ -41,6 +42,7 @@ DROP = CLEAN_ENV_DROP + (
     "SCITEX_CARDS_AGENT_ID",
     "SCITEX_SECURITY_GRANTS_DIR",
     "SCITEX_SECURITY_GRANTS_SOCKET",
+    "SCITEX_SECURITY_GRANTS_RELAY",
     "SCITEX_SECURITY_RESTRICTED_STORE",
     "SCITEX_SECURITY_RESTRICTED_RECIPIENTS",
 )
@@ -63,8 +65,12 @@ class FakeChannel:
     def __init__(self, fail: bool = False):
         self.asked: list = []
         self.inbox: list = []
+        self.alerts: list = []
         self.fail = fail
         self._n = 0
+
+    def alert(self, text: str) -> None:
+        self.alerts.append(text)
 
     def ask(self, ask: Ask) -> None:
         if self.fail:
@@ -135,6 +141,12 @@ class GrantEnv:
             allow=("tmp-*", "dns-admin"),
             deny=("tmp-forbidden*",),
             poll_interval_s=0,
+            factors=("code",),
+            # The defaults are one open question, one read; most tests here
+            # are about something else and say so when they are not.
+            max_pending=3,
+            max_pending_per_client=3,
+            max_reads=0,
         )
 
     # config / env ---------------------------------------------------------
@@ -143,8 +155,13 @@ class GrantEnv:
             "allow": ["tmp-*", "dns-admin"],
             "deny": ["tmp-forbidden*"],
             "poll_interval": 0,
+            "factors": ["code"],
+            "max_pending": 3,
+            "max_pending_per_client": 3,
+            "max_reads": 0,
             "channel": "command",
             "channel_options": {
+                "trust_command_verified": True,
                 "ask": [
                     sys.executable,
                     str(CHANNEL_CMD),
@@ -229,6 +246,9 @@ class GrantEnv:
 CALLER = Caller("agent-a", os.getuid(), os.getpid(), "dummy-host")
 OTHER_AGENT = Caller("agent-b", os.getuid(), os.getpid(), "dummy-host")
 OTHER_UID = Caller("agent-a", os.getuid() + 1, 1, "dummy-host")
+#: The same agent name, asked through two different relay clients.
+HOST_A = Caller("agent-a", os.getuid(), os.getpid(), "host-a", client="host-a")
+HOST_B = Caller("agent-a", os.getuid(), os.getpid(), "host-b", client="host-b")
 
 
 @pytest.fixture
@@ -280,6 +300,34 @@ def approved_but_keyless(approved):
     no restricted key (``ge`` restores the environment on teardown)."""
     os.environ["GNUPGHOME"] = str(approved[0].agent_home)
     return approved
+
+
+#: The shared secret of the RFC 6238 test vectors (SHA-1).
+RFC_KEY = b"12345678901234567890"
+
+
+def enroll(env, clock, key: bytes = RFC_KEY) -> TotpStore:
+    """Enrol and confirm an authenticator, then move to the next time step
+    (a step is accepted once, and confirming used the current one)."""
+    store = TotpStore(env.state)
+    store.enroll(secret=key)
+    store.confirm(totp(key, clock.now), clock.now)
+    clock.advance(30)
+    return store
+
+
+def app_code(clock, key: bytes = RFC_KEY) -> str:
+    """What the operator's authenticator app shows now."""
+    return totp(key, clock.now)
+
+
+@pytest.fixture
+def two_factor(stored):
+    """(env, engine, channel, clock): code + authenticator, enrolled."""
+    channel, clock = FakeChannel(), FakeClock()
+    enroll(stored, clock)
+    engine = stored.engine(channel, clock, factors=("code", "totp"))
+    return stored, engine, channel, clock
 
 
 def events(engine) -> list:

@@ -20,8 +20,13 @@ Rules the keeper enforces (each refusal is audited):
 * only a VERIFIED reply (see ``_grant_channel``) to this grant's own
   question counts, each reply is used once, and the code is one-time: it
   belongs to one grant and only moves it out of ``pending``;
+* the answer must satisfy every approval factor (``_grant_factor``: by
+  default the code AND a code from the operator's authenticator app), and
+  a request is refused while a factor is not ready;
 * the clock starts at approval; a release needs an approved, unexpired
-  grant held by the same Unix user and agent name that asked.
+  grant asked through the same transport identity (the relay client the
+  keeper was told by sshd, or the Unix user on the keeper host), for
+  content that has not changed since, and by default happens once.
 
 The keeper decrypts with whatever key its own process holds. Run under a
 dedicated account (``_grant_broker``) the agents cannot decrypt at all;
@@ -30,19 +35,18 @@ run in the caller's own process it is bookkeeping, not a barrier.
 
 from __future__ import annotations
 
-import re
+import hashlib
 import time
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Sequence
 
-from ._common import SecretError
+from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_channel import EVENT_PREFIX, ApprovalChannel, Ask, ChannelError
+from ._grant_factor import ApprovalFactor, load_factors, parse_decision
 from ._grant_model import (
     APPROVED,
-    DENIED,
     EXPIRED,
     FAILED,
-    MAX_BAD_CODES,
     PENDING,
     REVOKED,
     Caller,
@@ -58,28 +62,7 @@ from ._grant_model import (
     parse_ttl,
     secret_name,
 )
-
-_APPROVE_RE = re.compile(
-    r"^(?:\d+\s+)?OK\b[\s:]*(?:([A-Za-z0-9]{4})[\s-]?([A-Za-z0-9]{4})\b)?",
-    re.IGNORECASE,
-)
-_DENY_RE = re.compile(r"^(?:NO|DENY)\b|^1\s+B\b", re.IGNORECASE)
-
-
-def parse_decision(text: str) -> "tuple[str, str]":
-    """``("approve", code)``, ``("deny", "")`` or ``("", "")``.
-
-    Only the first non-empty line counts, so nothing quoted below it (the
-    original question, with its code) can approve by itself.
-    """
-    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    first = first.strip("\"'` ")
-    if _DENY_RE.match(first):
-        return "deny", ""
-    m = _APPROVE_RE.match(first)
-    if m:
-        return "approve", (m.group(1) or "") + (m.group(2) or "")
-    return "", ""
+from ._grant_settle import settle_reply
 
 
 class GrantEngine:
@@ -91,6 +74,8 @@ class GrantEngine:
     channel : ApprovalChannel, optional
         Needed by :meth:`request` and :meth:`poll`.
     clock : callable returning epoch seconds
+    factors : sequence of ApprovalFactor, optional
+        What an answer must prove; default: ``settings.factors``.
     """
 
     def __init__(
@@ -98,11 +83,23 @@ class GrantEngine:
         settings: GrantSettings,
         channel: Optional[ApprovalChannel] = None,
         clock: Callable[[], float] = time.time,
+        factors: Optional[Sequence[ApprovalFactor]] = None,
     ):
         self.settings = settings
         self.channel = channel
         self.clock = clock
         self.state = GrantState(settings.dir)
+        self.factors = list(factors) if factors is not None else load_factors(settings)
+        # A channel may be unable to prove who answered (mail): it then names
+        # the factors that must do so, and no setting can leave them out.
+        missing = set(getattr(channel, "requires_factors", ())) - {
+            f.name for f in self.factors
+        }
+        if missing:
+            raise ChannelError(
+                f"this approval channel needs the {', '.join(sorted(missing))} "
+                "approval factor(s) (secret_grants.factors)"
+            )
 
     # ------------------------------------------------------------ internals
     def _close(self, grant: Grant, state: str, why: str, now: float, **detail) -> None:
@@ -127,6 +124,16 @@ class GrantEngine:
 
     def _ciphertext(self, name: str) -> Path:
         return self.settings.store / name
+
+    def _digest(self, name: str) -> str:
+        return hashlib.sha256(self._ciphertext(name).read_bytes()).hexdigest()
+
+    def audit_refusal(self, op: str, caller: Caller, why: str) -> None:
+        """Record an operation that was refused before it began."""
+        with self.state.locked():
+            self.state.audit(
+                "operation-refused", self.clock(), caller=caller, op=op, reason=why
+            )
 
     # -------------------------------------------------------------- request
     def request(
@@ -170,7 +177,7 @@ class GrantEngine:
                 raise self._refuse(
                     now, caller, name, f"no restricted secret named '{name}'"
                 )
-            mine = [g for g in grants if g.uid == caller.uid]
+            mine = [g for g in grants if g.same_principal(caller)]
             dup = [g for g in live(mine) if g.agent == caller.agent and g.name == name]
             if dup:
                 raise self._refuse(
@@ -179,7 +186,10 @@ class GrantEngine:
                     name,
                     f"grant {dup[0].id} for '{name}' is already {dup[0].state}",
                 )
-            if sum(g.state == PENDING for g in mine) >= self.settings.max_pending:
+            # The operator answers one question at a time: his authenticator
+            # code is not tied to a request, so two open questions would let
+            # an answer to one be moved to the other.
+            if sum(g.state == PENDING for g in grants) >= self.settings.max_pending:
                 raise self._refuse(
                     now,
                     caller,
@@ -187,6 +197,26 @@ class GrantEngine:
                     f"{self.settings.max_pending} requests are already waiting "
                     "for the operator",
                 )
+            if (
+                sum(g.state == PENDING for g in mine)
+                >= self.settings.max_pending_per_client
+            ):
+                raise self._refuse(
+                    now,
+                    caller,
+                    name,
+                    f"this caller already has "
+                    f"{self.settings.max_pending_per_client} request(s) waiting",
+                )
+            for factor in self.factors:
+                if factor.unready():
+                    raise self._refuse(
+                        now,
+                        caller,
+                        name,
+                        f"approval factor '{factor.name}' is not ready: "
+                        f"{factor.unready()}",
+                    )
             recent = sum(g.created_at > now - 3600 for g in mine)
             if recent >= self.settings.max_requests_per_hour:
                 raise self._refuse(
@@ -213,6 +243,8 @@ class GrantEngine:
                 event_id=EVENT_PREFIX + grant_id,
                 created_at=now,
                 ask_deadline=now + self.settings.approval_window_s,
+                client=caller.client,
+                ciphertext_sha256=self._digest(name),
             )
             self.state.save(grant)
             self.state.audit(
@@ -222,6 +254,8 @@ class GrantEngine:
                 caller=caller,
                 reason_given=reason,
                 ttl=format_ttl(ttl_s),
+                client=caller.client or None,
+                sha256=grant.ciphertext_sha256,
             )
             try:
                 self.channel.ask(
@@ -235,6 +269,7 @@ class GrantEngine:
                         ttl_s=ttl_s,
                         code=code,
                         answer_within_s=self.settings.approval_window_s,
+                        factors=tuple(f.name for f in self.factors),
                     )
                 )
             except Exception as exc:  # a plug-in may raise anything
@@ -278,66 +313,7 @@ class GrantEngine:
             since = min(g.created_at for g in pending.values()) - 60
             for reply in self.channel.replies(since):
                 grant = pending.get(reply.event_id)
-                if grant is None or grant.state != PENDING:
-                    continue
-                if reply.reply_id in grant.seen_replies:
-                    continue
-                grant.seen_replies.append(reply.reply_id)
-                verdict, code = parse_decision(reply.text)
-                if not reply.verified:
-                    self.state.save(grant)
-                    self.state.audit(
-                        "reply-ignored",
-                        now,
-                        grant=grant,
-                        reply_id=reply.reply_id,
-                        reason="not a verified reply to this request",
-                    )
-                    continue
-                if verdict == "deny":
-                    self._close(
-                        grant,
-                        DENIED,
-                        "denied by the operator",
-                        now,
-                        reply_id=reply.reply_id,
-                    )
-                elif verdict == "approve" and grant.code_matches(code):
-                    grant.state = APPROVED
-                    grant.approved_at = now
-                    grant.expires_at = now + grant.ttl_s
-                    self.state.save(grant)
-                    self.state.audit(
-                        "approved",
-                        now,
-                        grant=grant,
-                        reply_id=reply.reply_id,
-                        expires_at_epoch=int(grant.expires_at),
-                    )
-                elif verdict == "approve":
-                    grant.bad_codes += 1
-                    self.state.save(grant)
-                    self.state.audit(
-                        "reply-ignored",
-                        now,
-                        grant=grant,
-                        reply_id=reply.reply_id,
-                        reason="wrong code",
-                        bad_codes=grant.bad_codes,
-                    )
-                    if grant.bad_codes >= MAX_BAD_CODES:
-                        self._close(grant, DENIED, "too many wrong codes", now)
-                else:
-                    self.state.save(grant)
-                    self.state.audit(
-                        "reply-ignored",
-                        now,
-                        grant=grant,
-                        reply_id=reply.reply_id,
-                        reason='first line is neither "OK <code>" nor "NO"',
-                    )
-                    continue
-                if grant.state != PENDING:
+                if grant is not None and settle_reply(self, grant, reply, now):
                     changed.append(grant)
         return changed
 
@@ -351,14 +327,14 @@ class GrantEngine:
             grants = self.state.load_all()
             self._sweep(grants, now)
         if caller is not None:
-            grants = [g for g in grants if g.belongs_to(caller)]
+            grants = [g for g in grants if g.same_principal(caller)]
         return grants if include_closed else live(grants)
 
     # ----------------------------------------------------------------- read
     def read(self, name: str, caller: Caller) -> bytes:
         """The secret's exact bytes, while ``caller`` holds an approved,
         unexpired grant for it. Every attempt is audited."""
-        from ._decrypt import staged_plaintext
+        from ._gpg import decrypt_bytes
 
         name = secret_name(name)
         with self.state.locked():
@@ -394,9 +370,19 @@ class GrantEngine:
                     reason="the secret is no longer in the store",
                 )
                 raise SecretError(f"restricted secret '{name}' is not in the store")
+            if grant.ciphertext_sha256 and grant.ciphertext_sha256 != self._digest(
+                name
+            ):
+                # What the operator approved is no longer what is stored.
+                self._close(
+                    grant, REVOKED, "the stored secret changed after the request", now
+                )
+                raise SecretError(
+                    f"grant {grant.id} is void: '{name}' changed after it was "
+                    "requested; ask again"
+                )
             try:
-                with staged_plaintext(self.settings.store, name) as tmp:
-                    data = tmp.read_bytes()
+                data = decrypt_bytes(self._ciphertext(name), MAX_SECRET_BYTES)
             except SecretError:
                 self.state.audit(
                     "read-refused",
@@ -419,6 +405,8 @@ class GrantEngine:
                 reads=grant.reads,
                 seconds_left=int(grant.expires_at - now),
             )
+            if 0 < self.settings.max_reads <= grant.reads:
+                self._close(grant, EXPIRED, "read limit reached", now)
             return data
 
     # --------------------------------------------------------------- revoke
@@ -428,12 +416,14 @@ class GrantEngine:
         caller: Caller,
         everything: bool = False,
         dry_run: bool = False,
+        own_only: bool = False,
     ) -> List[Grant]:
         """Close live grants now: by grant id, by secret name, or all.
 
-        Anyone who can reach the keeper may revoke: closing access is always
-        the safe direction. ``dry_run`` returns what would be closed and
-        changes nothing.
+        With ``own_only`` only grants asked through the caller's own
+        transport identity are touched (what a client may do); without it,
+        anyone's (what an administrator may do). ``dry_run`` returns what
+        would be closed and changes nothing.
         """
         with self.state.locked():
             now = self.clock()
@@ -450,6 +440,8 @@ class GrantEngine:
                     selector if selector.startswith("g-") else secret_name(selector)
                 )
                 hits = [g for g in live(grants) if wanted in (g.id, g.name)]
+            if own_only:
+                hits = [g for g in hits if g.same_principal(caller)]
             if dry_run:
                 return hits
             for g in hits:
@@ -461,6 +453,6 @@ class GrantEngine:
             return hits
 
 
-__all__ = ["GrantEngine", "parse_decision"]
+__all__ = ["GrantEngine", "parse_decision"]  # parse_decision: re-exported
 
 # EOF
