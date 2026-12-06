@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# File: src/scitex_security/secret/_use_cli.py
+
+"""``scitex-security secret {http,ssh,ssh-certify,serve-proxy}``: use a
+restricted secret through the keeper without receiving it.
+
+Same contract as the rest of ``secret``: stdout is the payload (a response
+body, a certificate, a base URL), diagnostics go to stderr. Without an
+approved grant each command exits 3 and says how to ask for one.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import click
+
+from .._config import ConfigError
+from ._common import SecretError, err, report, say, warn
+
+_AGENT_HELP = (
+    "Who is asking (default: $SCITEX_SECURITY_AGENT_ID, then $SCITEX_CARDS_AGENT_ID)."
+)
+
+
+def _fail(exc: Exception) -> None:
+    if isinstance(exc, SecretError):
+        report(exc)
+        sys.exit(exc.code)
+    err(f"scitex-security secret: ERROR: {exc}")
+    sys.exit(1)
+
+
+# ---------------------------------------------------------------------- http
+@click.command("http")
+@click.argument("name")
+@click.argument("method")
+@click.argument("path")
+@click.option(
+    "-H",
+    "--header",
+    "headers",
+    multiple=True,
+    metavar="'Name: value'",
+    help="Request header (repeatable). The credential header is the keeper's.",
+)
+@click.option(
+    "--data-file",
+    type=click.Path(dir_okay=False, allow_dash=True),
+    default=None,
+    help="Request body from a file ('-' = stdin).",
+)
+@click.option(
+    "--include", is_flag=True, help="Print the status line and headers to stderr."
+)
+@click.option(
+    "--fail", "fail_status", is_flag=True, help="Exit 1 on HTTP status 400 or above."
+)
+@click.option("--agent", default=None, help=_AGENT_HELP)
+def http_cmd(
+    name, method, path, headers, data_file, include, fail_status, agent
+) -> None:
+    """Send one HTTP request; the keeper adds the credential.
+
+    PATH is relative to the upstream fixed when the secret was stored and
+    must be on its allow-list; it may carry ?query. The response body goes
+    to stdout; the credential never reaches this process.
+
+    \b
+    Example:
+      $ scitex-security secret request cf-dns --reason "update the staging record" --ttl 30m
+      $ scitex-security secret http cf-dns GET '/zones?name=example.org'
+      $ scitex-security secret http cf-dns PATCH /zones/Z1/dns_records/R1 \\
+            -H 'Content-Type: application/json' --data-file record.json
+    """
+    from ._use_client import http
+
+    try:
+        pairs = []
+        for h in headers:
+            key, sep, value = h.partition(":")
+            if not sep:
+                raise SecretError(f"bad header {h!r}: use 'Name: value'", code=2)
+            pairs.append((key.strip(), value.strip()))
+        body = b""
+        if data_file == "-":
+            body = sys.stdin.buffer.read(1024 * 1024 + 1)
+        elif data_file:
+            body = Path(data_file).read_bytes()
+        r = http(name, method, path, headers=pairs, body=body, agent=agent)
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    if include:
+        say(f"HTTP {r.status} {r.reason}")
+        for k, v in r.headers:
+            say(f"{k}: {v}")
+    if r.redacted:
+        warn(
+            f"the keeper removed {r.redacted} copy(ies) of the credential from the response"
+        )
+    if r.dropped_headers:
+        warn(f"not passed on by the keeper: {', '.join(r.dropped_headers)}")
+    sys.stdout.buffer.write(r.body)
+    sys.stdout.buffer.flush()
+    if fail_status and r.status >= 400:
+        err(f"HTTP {r.status} {r.reason}")
+        sys.exit(1)
+
+
+# ----------------------------------------------------------------------- ssh
+@click.command(
+    "ssh",
+    context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False},
+)
+@click.argument("name")
+@click.argument("ssh_args", nargs=-1, type=click.UNPROCESSED, required=True)
+@click.option("--agent", default=None, help=_AGENT_HELP)
+def ssh_cmd(name, ssh_args, agent) -> None:
+    """Run ssh with a throwaway key and a certificate from the keeper.
+
+    The keeper signs a fresh key for the principals fixed when its CA was
+    stored, valid for minutes and never past the grant. The key and the
+    certificate are deleted when ssh exits. Exits with ssh's status.
+
+    \b
+    Example:
+      $ scitex-security secret ssh deploy-staging -- deploy@staging.example.org uptime
+    """
+    from ._use_client import ssh
+
+    args = list(ssh_args)
+    if args and args[0] == "--":
+        args = args[1:]
+    try:
+        done = ssh(name, args, agent=agent)
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    sys.exit(done.returncode)
+
+
+@click.command("ssh-certify")
+@click.argument("name")
+@click.argument("public_key", type=click.Path(exists=True, dir_okay=False))
+@click.option("--agent", default=None, help=_AGENT_HELP)
+def ssh_certify_cmd(name, public_key, agent) -> None:
+    """Print a short-lived certificate for your own public key.
+
+    For tools that manage their own keys: save the line as KEY-cert.pub
+    next to the key, and ssh uses it.
+
+    \b
+    Example:
+      $ scitex-security secret ssh-certify deploy-staging ~/.ssh/tmp_ed25519.pub > ~/.ssh/tmp_ed25519-cert.pub
+    """
+    from ._use_client import ssh_certificate
+
+    try:
+        answer = ssh_certificate(name, Path(public_key).read_text(), agent)
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    say(f"valid until {answer['valid_before']} for {', '.join(answer['principals'])}")
+    click.echo(answer["certificate"])
+
+
+# --------------------------------------------------------------- serve-proxy
+@click.command("serve-proxy")
+@click.argument("name")
+@click.option(
+    "--bind", default="127.0.0.1", show_default=True, help="Loopback address."
+)
+@click.option("--port", default=0, show_default=True, help="Port (0 = any free one).")
+@click.option("--agent", default=None, help=_AGENT_HELP)
+def serve_proxy_cmd(name, bind, port, agent) -> None:
+    """Serve a local base URL that forwards every request through the keeper.
+
+    For SDKs: set their base URL to the printed address and their API key
+    to any dummy value. Stops on Ctrl-C or SIGTERM.
+
+    \b
+    Example:
+      $ scitex-security secret serve-proxy cf-dns --port 8787 &
+      $ curl http://127.0.0.1:8787/zones
+    """
+    from ._use_proxy import serve
+
+    def ready(url: str) -> None:
+        click.echo(url)
+        sys.stdout.flush()
+        say(f"forwarding {url} -> keeper ({name}); Ctrl-C stops")
+
+    try:
+        serve(name, bind, port, agent, ready)
+    except KeyboardInterrupt:
+        pass
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+
+
+def register(group: click.Group) -> None:
+    for command in (http_cmd, ssh_cmd, ssh_certify_cmd, serve_proxy_cmd):
+        group.add_command(command)
+
+
+__all__ = ["register"]
+
+# EOF

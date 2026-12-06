@@ -28,10 +28,17 @@ Just-in-time grants (``_grant_*`` modules; skill ``10_secret-grants``)
     caller while an approved grant lasts, ``secret revoke`` ends it;
     :class:`GrantEngine` is the keeper, ``secret serve-grants`` serves it.
 
+Agent-blind use (``_use_*`` modules; skill ``12_agent-blind-use``)
+    A restricted secret stored with a use policy is used BY the keeper on
+    the agent's behalf, never handed over: :mod:`use` (``use.http``,
+    ``use.ssh``) and ``secret http`` / ``secret ssh`` / ``secret
+    serve-proxy``.
+
 stdout is the payload only; every diagnostic goes to stderr; failures exit
 non-zero. No secret is ever passed on a command line, to gpg or otherwise.
 """
 
+from . import _use_client as use
 from ._common import MAX_SECRET_BYTES, SecretError, bash_quote
 from ._decrypt import check_output_path, decrypt, resolve, shred_hint, staged_plaintext
 from ._encrypt import EncryptResult, encrypt
@@ -48,6 +55,8 @@ from ._store import (
     recipient_repo,
     write_store,
 )
+from ._use_client import HttpResponse, NoGrantError
+from ._use_policy import UsePolicy, parse_policy
 
 __all__ = [
     "MAX_SECRET_BYTES",
@@ -61,6 +70,9 @@ __all__ = [
     "GrantEngine",
     "GrantSettings",
     "GrantState",
+    "HttpResponse",
+    "NoGrantError",
+    "UsePolicy",
     "Recipient",
     "Reply",
     "SecretError",
@@ -73,12 +85,14 @@ __all__ = [
     "decrypt",
     "encrypt",
     "list_targets",
+    "parse_policy",
     "rank_targets",
     "recipient_repo",
     "recipients",
     "resolve",
     "shred_hint",
     "staged_plaintext",
+    "use",
     "write_store",
 ]
 

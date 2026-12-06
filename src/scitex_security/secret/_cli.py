@@ -57,6 +57,8 @@ def secret_group() -> None:
          SCITEX_SECURITY_SECRET_FALLBACK_STORES / _REPOS (os.pathsep-separated).
     Restricted secrets (encrypt --restricted) are released only through a
     grant: request -> operator's OK -> read-granted, until it expires.
+    With --policy the keeper uses them instead (secret http, secret ssh):
+    the agent never receives the value.
     """
 
 
@@ -87,6 +89,14 @@ def secret_group() -> None:
     help="With --restricted: replace an existing restricted secret.",
 )
 @click.option(
+    "--policy",
+    "policy_file",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="With --restricted: YAML/JSON use policy (release: never, http: ..., "
+    "ssh_cert: ...). Shown to the operator in every approval question.",
+)
+@click.option(
     "-p",
     "--password",
     "password",
@@ -98,7 +108,14 @@ def secret_group() -> None:
 )
 @click.pass_context
 def encrypt_cmd(
-    ctx, target, source_file, allow_loose_perms, restricted, replace, password
+    ctx,
+    target,
+    source_file,
+    allow_loose_perms,
+    restricted,
+    replace,
+    policy_file,
+    password,
 ) -> None:
     """Store a secret as NAME.gpg, encrypted to every recipient host.
 
@@ -111,6 +128,7 @@ def encrypt_cmd(
       $ printf '%s' "$X" | scitex-security secret encrypt -t service.gpg
       $ scitex-security secret encrypt -t service.gpg -f ~/.private/value
       $ printf '%s' "$X" | scitex-security secret encrypt --restricted -t admin.gpg
+      $ scitex-security secret encrypt --restricted -t cf-dns.gpg -f token --policy cf-dns.yaml
     """
     from ._encrypt import encrypt
 
@@ -134,6 +152,8 @@ def encrypt_cmd(
         _usage_error(ctx, "No target given.")
     if replace and not restricted:
         _usage_error(ctx, "--replace only applies with --restricted.")
+    if policy_file and not restricted:
+        _usage_error(ctx, "--policy only applies with --restricted.")
     try:
         if restricted:
             from ._grant_cli import store_restricted
@@ -144,6 +164,7 @@ def encrypt_cmd(
                     source_file,
                     allow_loose_perms=allow_loose_perms,
                     replace=replace,
+                    policy_file=policy_file,
                 )
             )
             return
