@@ -1,7 +1,7 @@
 ---
 description: |
   [TOPIC] Agent-blind credential use: the keeper uses a secret, the agent never receives it
-  [DETAILS] Storing a use-only restricted secret with its use policy (`secret encrypt --restricted --policy FILE`): an HTTP API key behind the key-injecting proxy (`secret exec-http`, `secret serve-proxy`, upstream + allow-list) or an SSH CA behind short-lived certificates (`secret login-ssh`, `secret sign-ssh-key`, principals, validity, force_command, revocation list); what the approval mail says; keeper settings; reading the audit log; what is and is not protected.
+  [DETAILS] Storing a use-only restricted secret with its use policy (`secret encrypt --restricted --policy FILE`): an HTTP API key behind the key-injecting proxy (`secret exec-http`, `secret serve-proxy`, upstream + allow-list) or an SSH CA behind short-lived certificates (leaf 13); what the approval mail says; keeper settings; reading the audit log; what is and is not protected.
 tags: [scitex-security-agent-blind-use]
 ---
 
@@ -56,33 +56,8 @@ A final `**` reaches every path below it and must be declared with
 `allow_broad: true`; the approval question then starts the allowed use with
 BROAD. Prefer exact paths and `*`.
 
-```yaml
-# deploy-staging.yaml -- an SSH certificate authority
-ssh_cert:
-  principals: [deploy@staging]     # what the targets' AuthorizedPrincipalsFile lists
-  validity: 2m                     # the default; at most 1h; never past the grant
-  force_command: /usr/local/bin/deploy-staging   # optional: the ONLY command allowed
-  extensions: []                   # permit-pty, permit-port-forwarding, ... only if listed
-  source_addresses: []             # optional CIDRs the certificate is valid from
-```
-
-```bash
-ssh-keygen -t ed25519 -N '' -C deploy-ca -f ca          # once, on the keeper
-scitex-security secret encrypt --restricted -t deploy-staging.gpg -f ca --policy deploy-staging.yaml
-shred -u ca                                             # the keeper's store holds it now
-```
-
-The store command prints the CA public key. On each target, once:
-
-```
-# /etc/ssh/sshd_config.d/50-scitex-ca.conf
-TrustedUserCAKeys /etc/ssh/scitex-user-ca.pub
-AuthorizedPrincipalsFile /etc/ssh/principals/%u     # e.g. /etc/ssh/principals/deploy: deploy@staging
-RevokedKeys /etc/ssh/scitex-revoked.krl             # see "Revoking SSH access"
-```
-
-Without `force_command` a certificate allows **any command** as the
-principal's account; the approval question says so.
+An SSH certificate authority is stored the same way with an `ssh_cert`
+policy: see [13_agent-blind-ssh.md](13_agent-blind-ssh.md).
 
 Rules the keeper checks when storing: the upstream is `https://` with one
 exact host name (no wildcard, address, numeric-looking name, user info or
@@ -94,20 +69,6 @@ private key. Changing the policy means storing again with `--replace`; that
 revokes every live grant on the secret, and a grant also becomes void if the
 policy file changes under it. Replacing a value without `--policy`, or
 storing a retired name again without it, keeps the last policy.
-
-## Revoking SSH access
-
-`secret revoke` stops NEW certificates at once. A certificate already issued
-keeps working until it expires (at most its validity, 2 minutes by default)
-unless the targets load the keeper's revocation list:
-
-```bash
-scitex-security secret fetch-ssh-krl deploy-staging > scitex-revoked.krl   # on the keeper
-# copy it to /etc/ssh/scitex-revoked.krl on each target (sshd reads it at every login)
-```
-
-The list holds the serials of every certificate issued under a revoked grant.
-Targets' sshd logs also name the grant id in each certificate's key id.
 
 ## What the approval mail says
 
