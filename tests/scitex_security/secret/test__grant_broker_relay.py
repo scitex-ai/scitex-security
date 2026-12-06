@@ -9,13 +9,16 @@ administrator operations sent from a client. No mocks; dummy secrets only.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import pwd
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -27,7 +30,7 @@ from _grant_fixtures import (  # noqa: F401
 )
 from _grant_keeper_fixtures import keeper, start_keeper  # noqa: F401
 
-from scitex_security.secret._grant_broker import call
+from scitex_security.secret._grant_broker import _answer, call, relay
 
 REASON = "rotate the dummy record"
 
@@ -152,7 +155,7 @@ def test_a_client_name_written_into_the_request_is_replaced_by_the_relay(fleet):
     )
 
 
-def test_a_client_name_from_anyone_but_the_relay_account_means_nothing(keeper):
+def test_a_client_name_from_anyone_but_the_relay_account_is_refused(keeper):
     # Arrange: this keeper has no relay account; a local caller claims one.
     keeper.store()
     message = {
@@ -163,9 +166,108 @@ def test_a_client_name_from_anyone_but_the_relay_account_means_nothing(keeper):
         "client": "host-a",
     }
     # Act
-    grant = call(keeper.sock, message)["grant"]
+    text = refusal_text(call, keeper.sock, message)
     # Assert
-    assert (grant["client"], grant["host"] != "host-a") == ("", True)
+    assert (text, keeper.ge.asked()) == (
+        f"Unix user {os.getuid()} may not name a client: it is not a "
+        "relay account of this keeper",
+        [],
+    )
+
+
+def test_a_keeper_that_does_not_know_the_relay_account_refuses_every_host(keeper):
+    # Arrange: R1. relay_users is empty (or names the wrong account), so the
+    # relay's own account is an ordinary caller. It must fail closed: the
+    # hosts must not all become one caller.
+    keeper.store()
+    host_a = Remote(keeper, "host-a")
+    # Act
+    answer = host_a.raw(
+        {
+            "v": 1,
+            "op": "request",
+            "agent": "agent-a",
+            "name": "tmp-token",
+            "reason": REASON,
+        }
+    )
+    # Assert
+    assert (answer["ok"], "may not name a client" in answer["error"]) == (
+        False,
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"ok": True, "grants": []},
+        {"ok": True, "grants": [], "client": "host-b"},
+        {"ok": True, "grants": [], "client": ""},
+    ],
+)
+def test_the_relay_passes_nothing_on_unless_the_keeper_bound_its_client(said):
+    # Arrange: R1, the relay's own check. Something answers on the socket
+    # as a keeper that ignored (or changed) the client name.
+    sockdir = Path(tempfile.mkdtemp(prefix="sg-", dir="/tmp"))
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(sockdir / "k.sock"))
+    server.listen(1)
+
+    def answer_once():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(65536)
+            conn.sendall(json.dumps(said).encode() + b"\n")
+
+    thread = threading.Thread(target=answer_once, daemon=True)
+    thread.start()
+    out = io.BytesIO()
+    # Act
+    relay(
+        sockdir / "k.sock",
+        io.BytesIO(b'{"v": 1, "op": "status", "agent": "agent-a"}\n'),
+        out,
+        client="host-a",
+    )
+    thread.join(5)
+    server.close()
+    shutil.rmtree(sockdir, ignore_errors=True)
+    # Assert
+    assert json.loads(out.getvalue()) == {
+        "ok": False,
+        "error": "the keeper did not bind this request to client 'host-a': "
+        "nothing was passed on",
+        "notes": ["  on the keeper: is this account in secret_grants.relay_users?"],
+        "code": 1,
+    }
+
+
+def test_the_socket_refuses_an_admin_operation_from_a_uid_that_is_not_admin(ge):
+    # Arrange: the keeper's decision at the socket itself (SO_PEERCRED), for
+    # a local Unix user that is neither administrator nor relay. This test's
+    # own uid plays that user: the administrators are root only.
+    ge.put("tmp-token.gpg")
+    engine = ge.engine()
+    before = (ge.store / "tmp-token.gpg").read_bytes()
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    message = {"v": 1, "op": "retire", "agent": "agent-a", "name": "tmp-token"}
+    theirs.sendall(json.dumps(message).encode() + b"\n")
+    # Act
+    _answer(engine, ours, {"allowed": None, "relay": set(), "admin": {0}})
+    answer = json.loads(theirs.recv(65536))
+    ours.close()
+    theirs.close()
+    # Assert
+    assert (
+        answer["ok"],
+        answer["error"],
+        (ge.store / "tmp-token.gpg").read_bytes() == before,
+    ) == (
+        False,
+        "retire: this operation is for the operator, on the keeper host itself",
+        True,
+    )
 
 
 @pytest.mark.parametrize(

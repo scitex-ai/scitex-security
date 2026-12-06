@@ -21,10 +21,12 @@ from _grant_fixtures import (  # noqa: F401
     refusal_text,
 )
 
+from scitex_security.secret import GrantSettings
 from scitex_security.secret._grant_channel import (
     Ask,
     CommandChannel,
     Reply,
+    channel_for,
     load_channel,
     notice_data,
 )
@@ -174,6 +176,35 @@ def test_the_command_channel_needs_both_programs():
     message = refusal_text(load_channel, "command", options)
     # Assert
     assert message.startswith("the command channel needs channel_options.ask and")
+
+
+@pytest.mark.parametrize(
+    "trust",
+    [
+        {},
+        {"trust_command_verified": False},
+        {"trust_command_verified": "true"},
+        {"trust_command_verified": 1},
+    ],
+)
+def test_the_command_channel_is_refused_unless_its_programs_are_trusted(
+    tmp_path, trust
+):
+    # Arrange: the two programs decide which reply counts as verified, so
+    # the operator has to say so in exactly one way: the YAML value true.
+    settings = GrantSettings(
+        dir=tmp_path,
+        store=tmp_path,
+        recipients=tmp_path,
+        channel="command",
+        channel_options={"ask": ["true"], "replies": ["true"], **trust},
+    )
+    # Act
+    text = refusal_text(channel_for, settings)
+    # Assert
+    assert text.startswith(
+        "the command channel trusts its programs to say which reply is verified"
+    )
 
 
 def test_no_channel_name_is_an_error_that_says_what_to_set():

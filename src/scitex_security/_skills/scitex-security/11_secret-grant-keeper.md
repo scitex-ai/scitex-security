@@ -24,8 +24,8 @@ the caller's Unix user and process id from the kernel, never from the message.
 It checks its audit log at start and refuses to run on a broken one.
 
 A keeper on another host is reached through a relay. On the keeper host one
-login without a shell (listed in `relay_users`, or `--relay-user`) holds one
-line per client key, each forcing its own client name:
+login per client (listed in `relay_users`, or `--relay-user`) holds that
+client's key, forcing its client name:
 
 ```
 restrict,from="203.0.113.7",command="scitex-security secret relay-grants --socket S --client host-a" ssh-ed25519 AAAA...
@@ -33,7 +33,27 @@ restrict,from="203.0.113.7",command="scitex-security secret relay-grants --socke
 
 The relay writes that name on the request, replacing whatever the remote side
 sent, and passes on only request, grant-status, read-granted and revoke with
-their known fields. Clients set `secret_grants.relay` (or
+their known fields. It fails closed: the keeper refuses a client name from any
+account that is not in `relay_users`, and the relay passes an answer on only
+when the keeper says it bound the request to that name.
+
+The relay account is what the keeper believes, so nothing but the relay may
+reach the socket as that account. In `sshd_config`, besides `restrict` on
+every key line:
+
+```
+Match User relay-account
+    ForceCommand scitex-security secret relay-grants --socket S --client host-a
+    DisableForwarding yes
+    AllowStreamLocalForwarding no
+    AllowTcpForwarding no
+    X11Forwarding no
+    PermitTTY no
+```
+
+`ForceCommand` overrides a key line's `command=`, so use one account per
+client name. Without these, `ssh -L` to the socket would let a client claim
+any name. Clients set `secret_grants.relay` (or
 `$SCITEX_SECURITY_GRANTS_RELAY`), for example `[ssh, -T, keeper-host]`.
 
 With neither a socket nor a relay configured the calling process is its own

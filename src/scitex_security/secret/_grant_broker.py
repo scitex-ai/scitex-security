@@ -147,11 +147,24 @@ def _answer(engine: GrantEngine, conn: socket.socket, roles: dict) -> None:
                 raise SecretError(f"{op}: not available through the relay")
             caller = Caller(agent, uid, pid, host=client, client=client)
         else:
-            # A name in the request means nothing here: only the relay
-            # account may say who a remote caller is.
+            # Only the relay account may say who a remote caller is. A name
+            # from anyone else is refused, not dropped: dropping it would
+            # turn a keeper whose relay account is missing or misnamed into
+            # one that treats every host as the same caller.
+            if "client" in request:
+                raise SecretError(
+                    f"Unix user {uid} may not name a client: it is not a "
+                    "relay account of this keeper",
+                    [
+                        "  on the keeper: secret_grants.relay_users "
+                        "(or serve-grants --relay-user)"
+                    ],
+                )
             caller = Caller(agent, uid, pid, host=socket.gethostname())
         answer: dict = {"ok": True}
         answer.update(dispatch(engine, op, request, caller, admin=admin))
+        if from_relay:
+            answer["client"] = caller.client  # whom the keeper took it for
     except SecretError as exc:
         answer = {
             "ok": False,
@@ -336,6 +349,35 @@ def call_relay(argv, payload: dict, timeout: float = 300.0) -> dict:
     return _decode(first)
 
 
+def _bound_to(answer: bytes, client: str) -> bytes:
+    """The keeper's answer, or a refusal when the keeper did not take the
+    request for ``client``. A keeper that does not know this account as a
+    relay must never look like a working one."""
+    try:
+        parsed = json.loads(answer)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return json.dumps(
+            {"ok": False, "error": "the keeper sent an unreadable answer"}
+        ).encode()
+    if parsed.get("ok") and parsed.get("client") != client:
+        return json.dumps(
+            {
+                "ok": False,
+                "error": (
+                    f"the keeper did not bind this request to client "
+                    f"'{client}': nothing was passed on"
+                ),
+                "notes": [
+                    "  on the keeper: is this account in secret_grants.relay_users?"
+                ],
+                "code": 1,
+            }
+        ).encode()
+    return answer
+
+
 def relay(
     socket_path: "str | os.PathLike[str]",
     stdin,
@@ -372,6 +414,7 @@ def relay(
     if agent:
         clean["agent"] = check_agent(agent)
     answer = _exchange(socket_path, json.dumps(clean).encode(), 300.0)
+    answer = _bound_to(answer, client)
     stdout.write(answer + b"\n")
     stdout.flush()
 
