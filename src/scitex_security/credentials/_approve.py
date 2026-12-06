@@ -180,7 +180,9 @@ def approve_ciphertext(
     check_ciphertext(name, cipher, expected_sha256, reference, home)
     installed = crypto.installed_manifest(cfg)
     stamp = (now or _dt.datetime.now(_dt.timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
-    generation = f"{stamp[:8]}-{name.split('@')[0].split('.')[0]}-approve"
+    # Full UTC second, not just the day: a same-day re-approval (e.g. a typo
+    # in the first value) must still produce a new generation.
+    generation = f"{stamp}-{name.split('@')[0].split('.')[0]}-approve"
     manifest = manifest_replace_hash(
         installed, name, sha256(cipher), generation, tuple(cfg.approvable_kinds)
     )
