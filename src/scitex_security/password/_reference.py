@@ -3,7 +3,7 @@
 Copy this file and run it on your own machine to generate without any
 network call. It follows the same rules as the SciTeX password generator page
 (which generates in the browser) and is the code ``scitex-security`` runs for
-``scitex-security password generate`` and for the SciTeX API.
+``scitex-security password make`` and for the SciTeX API.
 
     from reference import generate_password
     generate_password()                          # 32 characters

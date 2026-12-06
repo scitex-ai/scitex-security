@@ -5,10 +5,10 @@
 
 Passwords come from the standard-library ``secrets`` module and guarantee at
 least one character from every enabled class. Nothing is stored or logged.
-Command line: ``scitex-security password generate`` / ``password rules``.
+Command line: ``scitex-security password make`` / ``password show-rules``.
 """
 
-from ._api import PasswordRuleError, generate, rules, snippets
+from ._password_api import PasswordRuleError, generate, rules, snippets
 from ._reference import (
     LENGTH_DEFAULT,
     LENGTH_MAX,

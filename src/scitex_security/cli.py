@@ -434,7 +434,7 @@ from .secret._cli import secret_group as _secret_group  # noqa: E402
 
 main.add_command(_secret_group, name="secret")
 
-from .password._cli import password_group as _password_group  # noqa: E402
+from .password._password_cli import password_group as _password_group  # noqa: E402
 
 main.add_command(_password_group, name="password")
 

@@ -1,4 +1,4 @@
-"""``scitex-security password {generate,rules}``.
+"""``scitex-security password {make,show-rules}``.
 
 stdout is the payload only (one password per line, or JSON); diagnostics go
 to stderr; a request outside the rules exits 2.
@@ -11,7 +11,7 @@ import sys
 
 import click
 
-from ._api import PasswordRuleError, generate, rules
+from ._password_api import PasswordRuleError, generate, rules
 
 
 @click.group("password")
@@ -19,7 +19,7 @@ def password_group() -> None:
     """Generate random passwords (Python ``secrets``); nothing is stored."""
 
 
-@password_group.command("generate")
+@password_group.command("make")
 @click.option("--length", type=int, default=None, help="Characters, 8 to 128 (32).")
 @click.option("--count", type=int, default=None, help="How many, 1 to 10 (1).")
 @click.option(
@@ -37,13 +37,13 @@ def password_group() -> None:
     help="Leave out 0 O o 1 l I |.",
 )
 @click.option("--json", "as_json", is_flag=True, help="Emit the full result as JSON.")
-def generate_cmd(length, count, classes, allowed_symbols, avoid_lookalikes, as_json):
+def make_cmd(length, count, classes, allowed_symbols, avoid_lookalikes, as_json):
     """Print COUNT random passwords, one per line.
 
     \b
     Example:
-      $ scitex-security password generate --length 40 --count 3
-      $ scitex-security password generate --classes lower,digits --json
+      $ scitex-security password make --length 40 --count 3
+      $ scitex-security password make --classes lower,digits --json
     """
     try:
         result = generate(
@@ -63,10 +63,16 @@ def generate_cmd(length, count, classes, allowed_symbols, avoid_lookalikes, as_j
     click.echo(f"entropy: {result['entropy_bits']} bits", err=True)
 
 
-@password_group.command("rules")
+@password_group.command("show-rules")
 @click.option("--json", "as_json", is_flag=True, help="Emit the rule set as JSON.")
-def rules_cmd(as_json):
-    """Show the generation rules: classes, defaults and limits."""
+def show_rules_cmd(as_json):
+    """Show the generation rules: classes, defaults and limits.
+
+    \b
+    Example:
+      $ scitex-security password show-rules
+      $ scitex-security password show-rules --json
+    """
     rule_set = rules()
     if as_json:
         click.echo(json.dumps(rule_set, indent=2))

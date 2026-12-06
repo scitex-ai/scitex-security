@@ -16,7 +16,7 @@ def _run(*args):
 
 def test_generate_prints_one_line_per_password():
     # Arrange
-    args = ("generate", "--length", "20", "--count", "4")
+    args = ("make", "--length", "20", "--count", "4")
     # Act
     result = _run(*args)
     # Assert
@@ -25,7 +25,7 @@ def test_generate_prints_one_line_per_password():
 
 def test_generate_lines_have_the_asked_length():
     # Arrange
-    args = ("generate", "--length", "20", "--count", "4")
+    args = ("make", "--length", "20", "--count", "4")
     # Act
     lines = _run(*args).stdout.splitlines()
     # Assert
@@ -34,7 +34,7 @@ def test_generate_lines_have_the_asked_length():
 
 def test_generate_exits_zero():
     # Arrange
-    args = ("generate",)
+    args = ("make",)
     # Act
     result = _run(*args)
     # Assert
@@ -43,7 +43,7 @@ def test_generate_exits_zero():
 
 def test_generate_json_has_the_response_keys():
     # Arrange
-    args = ("generate", "--json")
+    args = ("make", "--json")
     # Act
     result = _run(*args)
     # Assert
@@ -58,7 +58,7 @@ def test_generate_json_has_the_response_keys():
 
 def test_generate_respects_classes():
     # Arrange
-    args = ("generate", "--classes", "digits", "--length", "30")
+    args = ("make", "--classes", "digits", "--length", "30")
     # Act
     result = _run(*args)
     # Assert
@@ -67,7 +67,7 @@ def test_generate_respects_classes():
 
 def test_generate_out_of_range_exits_two():
     # Arrange
-    args = ("generate", "--length", "3")
+    args = ("make", "--length", "3")
     # Act
     result = _run(*args)
     # Assert
@@ -76,7 +76,7 @@ def test_generate_out_of_range_exits_two():
 
 def test_generate_unknown_class_exits_two():
     # Arrange
-    args = ("generate", "--classes", "emoji")
+    args = ("make", "--classes", "emoji")
     # Act
     result = _run(*args)
     # Assert
@@ -85,7 +85,7 @@ def test_generate_unknown_class_exits_two():
 
 def test_rules_json_is_the_rule_set():
     # Arrange
-    args = ("rules", "--json")
+    args = ("show-rules", "--json")
     # Act
     result = _run(*args)
     # Assert
@@ -94,7 +94,7 @@ def test_rules_json_is_the_rule_set():
 
 def test_rules_text_names_the_limits():
     # Arrange
-    args = ("rules",)
+    args = ("show-rules",)
     # Act
     result = _run(*args)
     # Assert

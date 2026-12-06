@@ -1,7 +1,7 @@
 ---
 description: |
   [TOPIC] Password generator (`password` noun)
-  [DETAILS] `scitex-security password generate|rules` and `scitex_security.password`: random passwords from `secrets`, character classes, length and count limits, entropy, standalone reference code.
+  [DETAILS] `scitex-security password make|show-rules` and `scitex_security.password`: random passwords from `secrets`, character classes, length and count limits, entropy, standalone reference code.
 tags: [scitex-security-password-generator]
 ---
 
@@ -12,11 +12,11 @@ class appears at least once; a candidate that misses a class is redrawn whole,
 so every valid password is equally likely. Nothing is stored or logged.
 
 ```bash
-scitex-security password generate                         # 32 characters, all four classes
-scitex-security password generate --length 40 --count 3   # 3 passwords of 40 characters
-scitex-security password generate --classes lower,digits --avoid-look-alike
-scitex-security password generate --symbols '-_' --json   # full result incl. entropy_bits
-scitex-security password rules [--json]                   # classes, defaults, limits
+scitex-security password make                         # 32 characters, all four classes
+scitex-security password make --length 40 --count 3   # 3 passwords of 40 characters
+scitex-security password make --classes lower,digits --avoid-look-alike
+scitex-security password make --symbols '-_' --json   # full result incl. entropy_bits
+scitex-security password show-rules [--json]              # classes, defaults, limits
 ```
 
 stdout is the passwords only (one per line); the entropy goes to stderr. A
