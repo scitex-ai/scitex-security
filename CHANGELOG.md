@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (0.6.1)
+
+- `credentials approve` / `put` / `remove`: the new manifest generation carries the full UTC timestamp (`YYYYMMDDTHHMMSSZ-<local>-approve`, `YYYYMMDDTHHMMSSZ-remove-<n>`) instead of only the day, so a second approval (or removal) on the same UTC day no longer aborts with "the generation must change". Host-side checks only compare generations for inequality, and the installer's `history/<generation>/` name keeps the new form unchanged; hosts need no update first.
+
 ### Added (0.6.0)
 
 - Approval factors for secret grants (`secret_grants.factors`, default `[code, totp]`). An answer must satisfy every factor. `totp` is a 6-digit code from the operator's authenticator app (RFC 6238): `secret enroll-totp` creates the secret on the keeper and shows it once as a QR code, `--confirm CODE` activates it. A step is accepted once and only if newer than every earlier one; five wrong codes in ten minutes lock the factor. The approval answer becomes `OK <code> <authenticator code>`, so reading or forging the operator's mail no longer approves. Other factors plug in as `package.module:factory`.
