@@ -1,5 +1,6 @@
 """Tests for the scitex-security config chain."""
 
+import logging
 import os
 
 import pytest
@@ -152,3 +153,29 @@ def test_deleted_cwd_falls_back_to_user_scope(tmp_path):
         os.chdir(before)
     # Assert
     assert found == user
+
+
+@needs_non_root
+def test_unsearchable_project_scope_falls_back_to_user_scope(tmp_path, caplog):
+    # Arrange: .git is readable, but .scitex/security cannot be searched
+    caplog.set_level(logging.DEBUG, logger="scitex_security._config")
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    _write(tmp_path / "repo" / ".scitex" / "security" / "config.yaml")
+    locked = tmp_path / "repo" / ".scitex" / "security"
+    user = _write(tmp_path / "home" / "security" / "config.yaml")
+    locked.chmod(0)
+    # Act
+    try:
+        found = find_config_path(
+            environ={"SCITEX_DIR": str(tmp_path / "home")}, cwd=tmp_path / "repo"
+        )
+    finally:
+        locked.chmod(0o700)
+    # Assert
+    assert (
+        found,
+        any("unreadable config" in r.getMessage() for r in caplog.records),
+    ) == (
+        user,
+        True,
+    )

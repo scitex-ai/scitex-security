@@ -221,6 +221,7 @@ __all__ = [
     "make_called_process_error",
     "swap_attrs",
     "unsearchable_cwd",
+    "working_dir",
 ]
 
 
@@ -250,4 +251,16 @@ def unsearchable_cwd(tmp_path: Path, locked: str = "cwd") -> Iterator[Path]:
         yield work
     finally:
         target.chmod(0o700)
+        os.chdir(before)
+
+
+@contextmanager
+def working_dir(path: Path) -> Iterator[Path]:
+    """Run the block with ``path`` as the cwd, restored on exit (a plain
+    ``os.chdir`` pair, not the monkeypatch fixture: PA-306)."""
+    before = os.getcwd()
+    os.chdir(path)
+    try:
+        yield path
+    finally:
         os.chdir(before)

@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+import scitex_logging as _logging
 import yaml
 
 #: Environment variable naming an explicit config file.
@@ -30,6 +31,8 @@ ENV_CONFIG = "SCITEX_SECURITY_CONFIG"
 
 #: Canonical config filename inside a ``.scitex/security/`` scope.
 CONFIG_FILENAME = "config.yaml"
+
+_logger = _logging.getLogger(__name__)
 
 
 class ConfigError(Exception):
@@ -60,7 +63,8 @@ def git_root_above(start: Path, *, require_dir: bool = False) -> Optional[Path]:
         marker = parent / ".git"
         try:
             found = marker.is_dir() if require_dir else marker.exists()
-        except OSError:
+        except OSError as exc:
+            _logger.debug("skipping unreadable directory %s: %s", parent, exc)
             continue
         if found:
             return parent
@@ -72,7 +76,8 @@ def cwd_or_none() -> Optional[Path]:
     (deleted, or not searchable by this process)."""
     try:
         return Path.cwd().resolve()
-    except OSError:
+    except OSError as exc:
+        _logger.debug("current directory unreadable, no project scope: %s", exc)
         return None
 
 
@@ -81,6 +86,16 @@ def _project_config(cwd: Optional[Path]) -> Optional[Path]:
     if root is None:
         return None
     return root / ".scitex" / "security" / CONFIG_FILENAME
+
+
+def _readable_file(path: Path) -> bool:
+    """``path.is_file()``, but a file below a directory this process may
+    not search counts as absent (the next scope applies)."""
+    try:
+        return path.is_file()
+    except OSError as exc:
+        _logger.debug("skipping unreadable config %s: %s", path, exc)
+        return False
 
 
 def _user_config(environ: Mapping[str, str]) -> Path:
@@ -122,7 +137,7 @@ def find_config_path(
                 raise ConfigError(f"config file not found: {path}")
             return path
     project = _project_config(cwd.resolve() if cwd is not None else cwd_or_none())
-    if project is not None and project.is_file():
+    if project is not None and _readable_file(project):
         return project
     user = _user_config(env)
     return user if user.is_file() else None
