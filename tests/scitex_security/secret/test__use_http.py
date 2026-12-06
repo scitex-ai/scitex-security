@@ -102,18 +102,21 @@ def test_a_post_body_is_forwarded(blind):
     )
 
 
-def test_every_use_is_audited_without_headers_bodies_query_or_the_token(blind):
+def test_every_use_is_audited_without_headers_bodies_query_values_or_the_token(blind):
     # Arrange
     engine, *_ = blind
     # Act
-    get(engine, "/zones/z1", query="queryvalue=q1")
+    get(engine, "/zones/z1", query="pname=secretvalue1")
     # Assert
     record = [r for r in engine.state.read_audit() if r["event"] == "used"][-1]
     raw = engine.state.audit_path.read_bytes()
     assert (
-        {k: record[k] for k in ("method", "host", "path", "status", "bytes_in")},
+        {
+            k: record[k]
+            for k in ("method", "host", "path", "status", "bytes_in", "query_names")
+        },
         contains_token(raw),
-        b"queryvalue" in raw,
+        b"secretvalue1" in raw,
         b"Accept" in raw or b"Authorization" in raw,
     ) == (
         {
@@ -122,6 +125,7 @@ def test_every_use_is_audited_without_headers_bodies_query_or_the_token(blind):
             "path": "/api/v1/zones/z1",
             "status": 200,
             "bytes_in": 14,
+            "query_names": "pname",
         },
         False,
         False,
@@ -207,7 +211,7 @@ def test_the_question_shows_the_allowed_use(blind):
         f"https://localhost:{good.port}/api/v1" in ask.use,
         "GET /zones/*" in ask.use,
         "never receives the value" in ask.use,
-        "without receiving it" in notice["questions"][0]["text"],
+        notice["questions"][0]["text"].startswith("USE ONLY"),
         any(ask.use in line for line in notice["running"]),
         all(ask.use in body for body in mails),
     ) == (True,) * 6
@@ -264,7 +268,7 @@ def test_a_compressed_body_is_refused_because_it_cannot_be_checked(blind):
     # Act
     message = message_of(get, engine, "/gzip")
     # Assert
-    assert ("compressed" in message, "use-failed" in events(engine)) == (True, True)
+    assert ("encoded body" in message, "use-failed" in events(engine)) == (True, True)
 
 
 # ------------------------------------------------------------ redirects
@@ -429,6 +433,12 @@ def _resolver(*addresses):
         ("::1",),
         ("::ffff:127.0.0.1",),
         ("fd00::1",),
+        ("64:ff9b::7f00:1",),  # NAT64 of 127.0.0.1
+        ("64:ff9b:1::a00:1",),
+        ("::7f00:1",),  # IPv4-compatible
+        ("fec0::1",),  # site-local
+        ("2001::1",),  # Teredo
+        ("2002:7f00:1::1",),  # 6to4
         ("0.0.0.0",),
     ],
 )

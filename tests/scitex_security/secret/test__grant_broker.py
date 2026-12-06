@@ -306,3 +306,14 @@ def test_mail_plus_authenticator_approves_through_the_real_keeper(ge, start_keep
     got = keeper.agent("read-granted", "tmp-token")
     # Assert
     assert (forged, real, got.stdout) == ("pending", "approved", SECRET)
+
+
+def test_the_keeper_cannot_dump_core_or_be_read_by_its_own_user(keeper):
+    # Arrange: the keeper process holds decrypted values while it works
+    pid = keeper.proc.pid
+    # Act
+    limits = Path(f"/proc/{pid}/limits").read_text()
+    core = next(ln for ln in limits.splitlines() if ln.startswith("Max core file size"))
+    environ_owner = os.stat(f"/proc/{pid}/environ").st_uid
+    # Assert: core size 0; a non-dumpable process's /proc files belong to root
+    assert (core.split()[4:6], environ_owner) == (["0", "0"], 0)

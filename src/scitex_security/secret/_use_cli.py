@@ -188,7 +188,10 @@ def serve_proxy_cmd(name, bind, port, agent) -> None:
     def ready(url: str) -> None:
         click.echo(url)
         sys.stdout.flush()
-        say(f"forwarding {url} -> keeper ({name}); Ctrl-C stops")
+        say(
+            f"forwarding -> keeper ({name}); Ctrl-C stops. The base URL above "
+            "carries a key: whoever has it can use your grant, so keep it private."
+        )
 
     try:
         serve(name, bind, port, agent, ready)
@@ -198,8 +201,38 @@ def serve_proxy_cmd(name, bind, port, agent) -> None:
         _fail(exc)
 
 
+# ------------------------------------------------------------ fetch-ssh-krl
+@click.command("fetch-ssh-krl")
+@click.argument("name")
+@click.option("--agent", default=None, help=_AGENT_HELP)
+def fetch_krl_cmd(name, agent) -> None:
+    """Print the revocation list (KRL) of certificates from revoked grants.
+
+    Operator, on the keeper. Revoking a grant stops NEW certificates; one
+    already issued works until it expires unless the targets load this list
+    (sshd_config: RevokedKeys FILE). stdout is the binary KRL.
+
+    \b
+    Example:
+      $ scitex-security secret fetch-ssh-krl deploy-staging > revoked.krl
+    """
+    import base64
+
+    from ._use_client import call
+
+    try:
+        if sys.stdout.isatty():
+            raise SecretError("the KRL is binary: redirect stdout to a file", code=2)
+        answer = call("ssh.krl", agent, name=name)
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    say(f"{len(answer['serials'])} revoked certificate serial(s)")
+    sys.stdout.buffer.write(base64.b64decode(answer["krl_b64"]))
+    sys.stdout.buffer.flush()
+
+
 def register(group: click.Group) -> None:
-    for command in (http_cmd, ssh_cmd, ssh_certify_cmd, serve_proxy_cmd):
+    for command in (http_cmd, ssh_cmd, ssh_certify_cmd, serve_proxy_cmd, fetch_krl_cmd):
         group.add_command(command)
 
 

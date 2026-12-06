@@ -43,13 +43,24 @@ def new_key(path: Path, comment: str = "k") -> Path:
 
 
 class Sshd:
-    def __init__(self, ca_public: str, principals, source: str = "127.0.0.1"):
+    def __init__(
+        self, ca_public: str, principals, source: str = "127.0.0.1", krl: bool = False
+    ):
         # Short directory: sshd and ssh refuse overlong socket/key paths.
         self.dir = Path(tempfile.mkdtemp(prefix="sd-", dir="/tmp"))
         new_key(self.dir / "hostkey", "host")
         (self.dir / "ca.pub").write_text(ca_public.strip() + "\n")
         (self.dir / "principals").write_text("".join(f"{p}\n" for p in principals))
         self.port = _free_port()
+        #: The key revocation list sshd reads at every login (when ``krl``).
+        self.krl = self.dir / "revoked.krl"
+        if krl:
+            subprocess.run(
+                ["ssh-keygen", "-q", "-k", "-f", str(self.krl)],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
         (self.dir / "cfg").write_text(
             f"Port {self.port}\n"
             f"ListenAddress {source}\n"
@@ -62,7 +73,7 @@ class Sshd:
             "KbdInteractiveAuthentication no\n"
             "UsePAM no\n"
             "StrictModes no\n"
-            "LogLevel VERBOSE\n"
+            "LogLevel VERBOSE\n" + (f"RevokedKeys {self.krl}\n" if krl else "")
         )
         (self.dir / "known_hosts").write_text(
             f"[127.0.0.1]:{self.port} "

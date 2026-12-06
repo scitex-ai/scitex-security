@@ -14,6 +14,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - SSH certificates (`ssh.certify`; `secret login-ssh`, `secret sign-ssh-key`): the keeper signs a throwaway public key with a CA key it holds, for the policy's principals only, valid minutes and never past the grant, with no extensions unless listed. The CA key is never written to disk or returned.
 - `scitex_security.secret.use` (`request`, `status`, `revoke`, `http`, `ssh`, `ssh_certificate`) and `NoGrantError`; uses without a grant exit 3.
 - Relay/socket protocol version 2. A version 1 request is refused with a note naming the side to update; keeper and clients must be updated together.
+- Hardening after review: request paths are brought to one canonical form (paths an upstream could read differently are refused) and optional query-parameter rules; `**` rules need `allow_broad: true`; responses with any content or transfer coding, or compressed content, are refused, and the echo scan covers many more encodings and partial tokens; `serve-proxy` answers only its owner (key in the base URL, own Host, same Unix user); each keeper connection runs on its own thread with per-grant and keeper-wide use limits, and resolving counts against the deadline; the approval question says RELEASE or USE ONLY on its first line; SSH certificates default to 2 minutes, `force_command` is available, and `secret fetch-ssh-krl` produces a revocation list; the keeper disables core dumps and is not dumpable; RSA keys under 2048 bits are refused.
+- **Downgrade warning**: a keeper older than this release ignores use policies and would release use-only secrets. Do not downgrade the keeper while use-only secrets are stored.
 
 ### Added (0.6.0)
 

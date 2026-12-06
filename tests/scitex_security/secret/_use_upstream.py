@@ -84,6 +84,53 @@ class TestCA:
         return pem, key
 
 
+def _reflect(form: str, token: bytes, auth: str):
+    """The credential reflected the ways a careless endpoint could."""
+    import binascii
+
+    if form == "hex":
+        return binascii.hexlify(token)
+    if form == "HEX":
+        return binascii.hexlify(token).upper()
+    if form == "b64json":  # base64 of a JSON dump: the token is not aligned
+        return base64.b64encode(
+            json.dumps({"headers": {"Authorization": auth}}).encode()
+        )
+    if form == "entities":
+        return "".join(f"&#{c};" for c in token).encode()
+    if form == "hexentities":
+        return "".join(f"&#x{c:x};" for c in token).encode()
+    if form == "uescape":
+        return "".join(f"\\u{c:04x}" for c in token).encode()
+    if form == "pctlower":
+        return "".join(f"%{c:02x}" for c in token).encode()
+    if form == "upper":
+        return token.upper()
+    if form == "half":
+        return token[: len(token) // 2 + 2] + b"..."
+    if form == "utf16":
+        return token.decode().encode("utf-16-le")
+    if form == "b32":
+        return base64.b32encode(token)
+    if form == "gzipfile":  # compressed, labelled as a file
+        return gzip.compress(token), [("Content-Type", "application/gzip")]
+    if form == "gziptext":  # compressed, labelled as text
+        return gzip.compress(token), [("Content-Type", "text/plain")]
+    if form == "ce-empty":  # an empty Content-Encoding
+        return gzip.compress(token), [("Content-Encoding", "")]
+    if form == "split3":  # cut in three pieces, each too short to match alone
+        t = len(token) // 3
+        parts = [token[:t], token[t : 2 * t], token[2 * t :]]
+        return b"{}", [("Link", "<" + part.decode() + ">") for part in parts]
+    if form == "split-link":  # the token cut over two headers
+        h = len(token) // 2
+        return b"{}", [
+            ("Link", "<" + token[:h].decode() + ">"),
+            ("Link", "<" + token[h:].decode() + ">"),
+        ]
+    return None
+
+
 class Upstream:
     """A threaded HTTPS server on 127.0.0.1 with a recorded request log."""
 
@@ -180,6 +227,25 @@ class Upstream:
                 if tail == "/slowheaders":
                     time.sleep(30)
                     return self._send(200, b"late")
+                if tail.startswith("/reflect/"):  # the token in other encodings
+                    token = auth.split(" ", 1)[-1].encode()
+                    reflected = _reflect(tail.rsplit("/", 1)[-1], token, auth)
+                    if reflected is None:
+                        return self._send(404, b"no such form")
+                    if isinstance(reflected, tuple):  # (body, headers)
+                        return self._send(200, *reflected)
+                    return self._send(200, reflected)
+                if tail == "/te-gzip":  # a transfer coding http.client ignores
+                    body = gzip.compress(auth.encode())
+                    self.wfile.write(
+                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n"
+                        b"Connection: close\r\n\r\n%x\r\n"
+                        % len(body)
+                        + body
+                        + b"\r\n0\r\n\r\n"
+                    )
+                    self.close_connection = True
+                    return None
                 if tail == "/post":
                     return self._send(
                         201,
@@ -243,6 +309,7 @@ def http_policy(port: int, **changes) -> dict:
             "GET /slowheaders",
             "POST /post",
         ],
+        "allow_broad": True,
     }
     section.update(changes)
     return {"http": section}

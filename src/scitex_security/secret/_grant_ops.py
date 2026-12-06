@@ -46,10 +46,16 @@ from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_engine import GrantEngine
 from ._grant_model import Caller, secret_name
 from ._grant_use import USE_OPS, use
-from ._use_policy import encode_policy, load_policy, parse_policy, policy_path
+from ._use_policy import (
+    POLICY_SUFFIX,
+    encode_policy,
+    load_policy,
+    parse_policy,
+    policy_path,
+)
 
 CLIENT_OPS = ("request", "status", "read", "revoke") + USE_OPS
-ADMIN_OPS = ("put", "retire")
+ADMIN_OPS = ("put", "retire", "ssh.krl")
 RETIRED_SUBDIR = ".retired"
 OPERATOR_ONLY = "this operation is for the operator, on the keeper host itself"
 
@@ -128,11 +134,15 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
                 f"restricted secret '{name}' already exists",
                 ["  replace it deliberately:  ... encrypt --restricted --replace"],
             )
-        if payload.get("policy") is None and target.exists():
-            # Replacing the value (a rotation) keeps its use policy: forgetting
-            # --policy must not turn a use-only secret into a releasable one.
-            # To change or drop it, pass a policy (e.g. {release: grant}).
-            policy, _ = load_policy(store, name)
+        if payload.get("policy") is None:
+            # Replacing the value (a rotation), or storing again a name that
+            # was retired, keeps the last use policy: forgetting --policy must
+            # not turn a use-only secret into a releasable one. To change or
+            # drop it, pass a policy (e.g. {release: grant}).
+            if target.exists():
+                policy, _ = load_policy(store, name)
+            else:
+                policy = _retired_policy(store, name) or policy
         old_umask = os.umask(0o077)
         work = Path(tempfile.mkdtemp(prefix=".incoming.", dir=str(store)))
         try:
@@ -190,6 +200,54 @@ def _check_use(policy, plain: bytes) -> dict:
 
         return {"ca_public_key": ca_public_key(plain)}
     return {}
+
+
+def _retired_policy(store: Path, name: str):
+    """The use policy the name had when it was last retired, or None."""
+    aside = store / RETIRED_SUBDIR
+    kept = sorted(aside.glob(f"{name}{POLICY_SUFFIX}.*")) if aside.is_dir() else []
+    if not kept:
+        return None
+    import json
+
+    try:
+        return parse_policy(json.loads(kept[-1].read_bytes()))
+    except (ValueError, SecretError):
+        raise SecretError(
+            f"'{name}' was retired with a use policy that cannot be read; "
+            "store it again with an explicit --policy"
+        ) from None
+
+
+def _ssh_krl(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
+    """A revocation list of the certificates issued under revoked grants of
+    an SSH CA secret (operator, on the keeper)."""
+    from ._gpg import decrypt_bytes
+    from ._grant_model import REVOKED
+    from ._use_ssh import revocation_list
+
+    name = secret_name(str(payload.get("name") or ""))
+    policy, _ = load_policy(engine.settings.store, name)
+    if policy.ssh_cert is None:
+        raise SecretError(f"'{name[:-4]}' is not an SSH certificate authority")
+    with engine.state.locked():
+        now = engine.clock()
+        grants = engine.state.load_all()
+        engine._sweep(grants, now)
+        serials = sorted(
+            {
+                n
+                for g in grants
+                if g.name == name and g.state == REVOKED
+                for n in g.serials
+            }
+        )
+        key = decrypt_bytes(engine._ciphertext(name), MAX_SECRET_BYTES)
+        engine.state.audit(
+            "ssh-krl", now, caller=caller, name=name, serials=len(serials)
+        )
+    krl = revocation_list(key, serials)
+    return {"name": name, "serials": serials, "krl_b64": base64.b64encode(krl).decode()}
 
 
 def _retire(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
@@ -267,6 +325,8 @@ def dispatch(
         out.update(_put(engine, payload, caller))
     elif op == "retire":
         out.update(_retire(engine, payload, caller))
+    elif op == "ssh.krl":
+        out.update(_ssh_krl(engine, payload, caller))
     else:
         raise SecretError(f"unknown operation '{op}'", code=2)
     return out

@@ -9,15 +9,22 @@ the grant: tried here by logging in for real. No mocks; dummy keys only.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import os
 import re
+import signal
 import subprocess
+import sys
 import time
 
 import pytest
 from _grant_fixtures import CALLER, HOST_A, HOST_B, events, ge, refusal  # noqa: F401
+from _secret_fixtures import SRC
 from _use_fixtures import approve, keeper_engine, op, store
 from _use_sshd import ME, new_key, start_sshd  # noqa: F401
+
+from scitex_security.secret._grant_ops import dispatch
 
 NAME = "tmp-ca"
 PRINCIPAL = f"{ME}@target"
@@ -280,3 +287,104 @@ def test_a_value_that_is_not_an_ssh_key_is_refused_when_stored(ge):
     exc = refusal(store, ge, engine, NAME, b"not-an-ssh-private-key", _policy())
     # Assert
     assert "not a usable OpenSSH private key" in exc.message
+
+
+# ------------------------------------------------ command, revocation
+def test_a_forced_command_is_all_a_certificate_can_run(ge, ca, start_sshd):
+    # Arrange
+    engine, channel, _, private, ca_public = ca
+    _restore(ge, engine, private, force_command="echo FORCED-ONLY")
+    sshd = start_sshd(ca_public, [PRINCIPAL])
+    approve(engine, channel, NAME)
+    key, public = _throwaway(ge)
+    cert = ge.root / "forced-cert.pub"
+    cert.write_text(_certify(engine, public)["certificate"] + "\n")
+    # Act
+    login = subprocess.run(
+        ["ssh", "-i", str(key), "-o", f"CertificateFile={cert}",
+         "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+         *sshd.args("echo", "ARBITRARY-CMD")],
+        capture_output=True, timeout=60,
+    )  # fmt: skip
+    # Assert
+    assert login.stdout.split() == [b"FORCED-ONLY"]
+
+
+def test_the_revocation_list_stops_a_certificate_issued_before_a_revoke(
+    ge, ca, start_sshd
+):
+    # Arrange
+    engine, channel, _, _, ca_public = ca
+    sshd = start_sshd(ca_public, [PRINCIPAL], krl=True)
+    approve(engine, channel, NAME)
+    key, public = _throwaway(ge)
+    certificate = _certify(engine, public)["certificate"]
+    engine.revoke(NAME, CALLER)
+    answer = dispatch(engine, "ssh.krl", {"name": NAME}, CALLER, admin=True)
+    sshd.krl.write_bytes(base64.b64decode(answer["krl_b64"]))
+    # Act
+    login = _login(ge, sshd, key, certificate)
+    # Assert
+    assert (len(answer["serials"]), login.returncode) == (1, 255)
+
+
+def test_only_the_operator_can_fetch_the_revocation_list(ge, ca):
+    # Arrange
+    engine, *_ = ca
+    # Act
+    exc = refusal(dispatch, engine, "ssh.krl", {"name": NAME}, CALLER, admin=False)
+    # Assert
+    assert "for the operator" in exc.message
+
+
+@pytest.mark.parametrize("kind", ["rsa1024", "mislabelled"])
+def test_weak_or_mislabelled_keys_are_refused(ge, ca, kind):
+    # Arrange
+    engine, channel, *_ = ca
+    approve(engine, channel, NAME)
+    rsa = ge.root / "r1"
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "rsa", "-b", "1024", "-N", "", "-f", str(rsa)],
+        check=True, capture_output=True, timeout=60,
+    )  # fmt: skip
+    blob = (ge.root / "r1.pub").read_text().split()[1]
+    public = f"ssh-rsa {blob}" if kind == "rsa1024" else f"ssh-ed25519 {blob}"
+    # Act
+    code = _code(_certify, engine, public)
+    # Assert
+    assert code == 2
+
+
+HOLDER = """
+import sys, time
+from scitex_security.secret._use_ssh import _agent_holding
+with _agent_holding(open(sys.argv[1], "rb").read()) as env:
+    print(env["SSH_AUTH_SOCK"], flush=True)
+    time.sleep(120)
+"""
+
+
+def test_the_private_agent_dies_with_a_killed_keeper(ge):
+    # Arrange: a process holding the CA key in its private agent is killed
+    key = new_key(ge.root / "holder-ca", "dummy-ca")
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(key)], stdout=subprocess.PIPE, env=env
+    )
+    sock = holder.stdout.readline().decode().strip()
+    pattern = f"ssh-agent -D -a {sock}"
+    # Act
+    holder.send_signal(signal.SIGKILL)
+    holder.wait(timeout=10)
+    deadline = time.monotonic() + 10
+    alive = True
+    while alive and time.monotonic() < deadline:
+        alive = (
+            subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode
+            == 0
+        )
+        time.sleep(0.1)
+    subprocess.run(["pkill", "-f", pattern], capture_output=True)  # never leave one
+    subprocess.run(["rm", "-rf", os.path.dirname(sock)], capture_output=True)
+    # Assert
+    assert alive is False

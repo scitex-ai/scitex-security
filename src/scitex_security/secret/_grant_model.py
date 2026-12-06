@@ -215,6 +215,7 @@ class GrantSettings:
     http_max_request_bytes: int = 1024 * 1024
     http_max_response_bytes: int = 4 * 1024 * 1024
     http_timeout_s: int = 20
+    max_concurrent_uses: int = 4  # uses running at once, keeper-wide
 
     @classmethod
     def load(
@@ -285,6 +286,7 @@ class GrantSettings:
             http_max_request_bytes=count("http_max_request_bytes", 1024 * 1024),
             http_max_response_bytes=count("http_max_response_bytes", 4 * 1024 * 1024),
             http_timeout_s=parse_ttl(sec.get("http_timeout", "20s")),
+            max_concurrent_uses=count("max_concurrent_uses", 4),
         )
 
     def requestable(self, name: str) -> bool:
@@ -359,6 +361,8 @@ class Grant:
     use: str = ""
     #: Agent-blind uses made with this grant.
     uses: int = 0
+    #: Serials of the SSH certificates issued under it (for a revocation list).
+    serials: List[int] = field(default_factory=list)
 
     def same_principal(self, caller: Caller) -> bool:
         """Asked through the same transport identity (relay client, or Unix

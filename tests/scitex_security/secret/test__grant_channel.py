@@ -241,3 +241,27 @@ def test_a_channel_that_cannot_be_loaded_is_refused(name, start):
     message = refusal_text(load_channel, name, options)
     # Assert
     assert message.startswith(start)
+
+
+@pytest.mark.parametrize(
+    "use,releasable,first",
+    [
+        ("", True, "Release secret 'tmp-token'"),
+        ("HTTPS to https://a.example only: GET /x", False, "USE ONLY:"),
+        ("HTTPS to https://a.example only: GET /x", True, "RELEASE secret 'tmp-token'"),
+    ],
+)
+def test_the_first_line_says_truthfully_whether_the_value_is_released(
+    use, releasable, first
+):
+    # Arrange
+    from dataclasses import replace
+
+    from scitex_security.secret._grant_mail import compose
+
+    ask = replace(ASK, use=use, releasable=releasable)
+    # Act
+    notice = notice_data(ask)["questions"][0]["text"]
+    mail = compose(ask, "en")[1].splitlines()[1]
+    # Assert
+    assert (notice.startswith(first), mail.startswith("1. " + first)) == (True, True)

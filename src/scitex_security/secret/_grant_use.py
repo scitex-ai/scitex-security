@@ -23,12 +23,19 @@ policy does not allow; ``use`` returns the answer for the client and puts
 what may be audited under ``"audit"`` (removed before the answer leaves).
 The set is fixed in this module: a backend handles the decrypted secret,
 so it is not a plug-in point.
+
+A keeper serving a socket runs uses on worker threads and limits them
+(:class:`UseLimiter`): one use in flight per caller and secret, and at most
+``max_concurrent_uses`` in all, so a slow upstream delays only its own
+caller while status, revoke and administration stay answered.
 """
 
 from __future__ import annotations
 
+import contextlib
+import threading
 import time
-from typing import Mapping, Protocol
+from typing import Iterator, Mapping, Optional, Protocol
 
 from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_model import APPROVED, REVOKED, Caller, Grant, secret_name
@@ -66,9 +73,11 @@ class HttpBackend:
         )
 
     def check(self, policy, request, engine):
-        from ._use_http import check_request
+        from ._use_http_check import check_request
 
-        return check_request(policy.http, request, self.limits(engine.settings))
+        return check_request(
+            policy.http, request, engine.settings.http_max_request_bytes
+        )
 
     def use(self, policy, checked, secret, grant, caller, engine, now):
         from ._use_http import forward, token_of
@@ -85,6 +94,7 @@ class HttpBackend:
             "method": checked.method,
             "host": policy.http.host,
             "path": policy.http.base + checked.path,  # never the query
+            "query_names": ",".join(checked.query_names) or None,
             "status": answer["status"],
             "bytes_out": answer["bytes_out"],
             "bytes_in": answer["bytes_in"],
@@ -134,6 +144,35 @@ BACKENDS = {b.op: b for b in (HttpBackend(), SshCertBackend())}
 USE_OPS = tuple(BACKENDS)
 
 
+# ----------------------------------------------------------------- limits
+class UseLimiter:
+    """One use in flight per (caller, secret), at most ``total`` in all.
+    A use that cannot start is refused at once, never queued."""
+
+    def __init__(self, total: int = 4):
+        self.total = max(1, int(total))
+        self._lock = threading.Lock()
+        self._busy: set = set()
+
+    @contextlib.contextmanager
+    def slot(self, key) -> Iterator[None]:
+        with self._lock:
+            if key in self._busy:
+                raise SecretError(
+                    "another use of this grant is still in flight; wait for it"
+                )
+            if len(self._busy) >= self.total:
+                raise SecretError(
+                    f"the keeper is busy ({self.total} uses in flight); try again"
+                )
+            self._busy.add(key)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._busy.discard(key)
+
+
 # ---------------------------------------------------------------- the rule
 def _refuse(engine, now, caller, name, why, grant=None, code=1, notes=()):
     engine.state.audit(
@@ -173,10 +212,18 @@ def _approved_grant(engine, name: str, caller: Caller, now: float) -> Grant:
 
 def use(engine, op: str, request: Mapping, caller: Caller) -> dict:
     """Run one agent-blind use for ``caller``; see the module docstring."""
+    name = secret_name(str(request.get("name") or ""))
+    limiter: Optional[UseLimiter] = getattr(engine, "use_limiter", None)
+    if limiter is None:
+        return _use(engine, op, request, caller, name)
+    with limiter.slot((caller.uid, caller.client, caller.agent, name)):
+        return _use(engine, op, request, caller, name)
+
+
+def _use(engine, op: str, request: Mapping, caller: Caller, name: str) -> dict:
     from ._gpg import decrypt_bytes
 
     backend = BACKENDS[op]
-    name = secret_name(str(request.get("name") or ""))
     with engine.state.locked():
         now = engine.clock()
         grant = _approved_grant(engine, name, caller, now)
@@ -228,7 +275,8 @@ def use(engine, op: str, request: Mapping, caller: Caller) -> dict:
     # The network or signing step runs without the state lock.
     try:
         answer = backend.use(policy, checked, secret, grant, caller, engine, now)
-    except SecretError as exc:
+    except Exception as exc:  # every failure leaves a record, whatever it is
+        why = exc.message if isinstance(exc, SecretError) else type(exc).__name__
         with engine.state.locked():
             engine.state.audit(
                 "use-failed",
@@ -236,13 +284,18 @@ def use(engine, op: str, request: Mapping, caller: Caller) -> dict:
                 grant=grant,
                 caller=caller,
                 op=op,
-                reason=exc.message,
+                reason=why,
             )
         raise
     finally:
         del secret
     detail = answer.pop("audit", {})
     with engine.state.locked():
+        if "serial" in detail:  # remembered for the revocation list
+            fresh = next((g for g in engine.state.load_all() if g.id == grant.id), None)
+            if fresh is not None:
+                fresh.serials = list(fresh.serials) + [detail["serial"]]
+                engine.state.save(fresh)
         engine.state.audit(
             "used",
             engine.clock(),
@@ -255,6 +308,6 @@ def use(engine, op: str, request: Mapping, caller: Caller) -> dict:
     return answer
 
 
-__all__ = ["BACKENDS", "NO_GRANT", "USE_OPS", "use"]
+__all__ = ["BACKENDS", "NO_GRANT", "USE_OPS", "UseLimiter", "use"]
 
 # EOF

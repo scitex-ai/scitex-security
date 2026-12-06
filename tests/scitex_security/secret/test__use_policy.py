@@ -147,11 +147,14 @@ def test_without_a_policy_a_secret_is_released_as_before():
 
 def test_the_description_names_the_host_and_every_rule():
     # Arrange
-    data = _http(allow=["GET /zones/*", "PATCH /zones/*/dns_records/**"])
+    data = _http(
+        allow=["GET /zones/*", "PATCH /zones/*/dns_records/**"], allow_broad=True
+    )
     # Act
     text = parse_policy(data).describe()
     # Assert
     assert text == (
+        "BROAD (a ** rule reaches every path below it); "
         "HTTPS to https://api.example.org/v4 only: GET /zones/*, "
         "PATCH /zones/*/dns_records/**; the agent never receives the value"
     )
@@ -171,9 +174,75 @@ def test_the_description_names_the_host_and_every_rule():
 def test_allow_rules_match_whole_segments(path, allowed):
     # Arrange
     use = parse_policy(
-        _http(allow=["GET /zones/*", "GET /zones/*/dns_records/**"])
+        _http(allow=["GET /zones/*", "GET /zones/*/dns_records/**"], allow_broad=True)
     ).http
     # Act
     hit = use.allows("GET", tuple(path[1:].split("/")))
     # Assert
     assert hit is allowed
+
+
+@pytest.mark.parametrize(
+    "host", ["0x7f.0.0.1", "127.1", "2130706433", "a.0x7f", "api.example.123"]
+)
+def test_numeric_looking_host_names_are_refused(host):
+    # Arrange
+    data = _http(upstream=f"https://{host}/v1")
+    # Act
+    message = _message(data)
+    # Assert
+    assert message.startswith("http.upstream")
+
+
+def test_a_broad_rule_needs_an_explicit_flag():
+    # Arrange
+    data = _http(allow=["POST /**"])
+    # Act
+    message = _message(data)
+    # Assert
+    assert "allow_broad" in message
+
+
+@pytest.mark.parametrize(
+    "header", ["Host", "Authorization", "Transfer-Encoding", "X-HTTP-Method-Override"]
+)
+def test_pass_headers_cannot_name_the_keepers_own_headers(header):
+    # Arrange
+    data = _http(pass_headers=[header])
+    # Act
+    message = _message(data)
+    # Assert
+    assert message.startswith("http.pass_headers")
+
+
+def test_a_bad_force_command_is_refused():
+    # Arrange
+    data = {"ssh_cert": {"principals": ["a@b"], "force_command": "ls\nrm -rf /"}}
+    # Act
+    message = _message(data)
+    # Assert
+    assert message.startswith("ssh_cert.force_command")
+
+
+@pytest.mark.parametrize(
+    "section,shown",
+    [
+        (
+            {"principals": ["a@b"]},
+            ("ANY command", "each valid 2m", "works until it expires"),
+        ),
+        (
+            {"principals": ["a@b"], "force_command": "uptime"},
+            ("only the command 'uptime'", "each valid 2m", "works until it expires"),
+        ),
+    ],
+)
+def test_the_ssh_description_says_what_a_certificate_allows_and_what_revoke_does(
+    section, shown
+):
+    # Arrange
+    policy = parse_policy({"ssh_cert": section})
+    # Act
+    text = policy.describe()
+    # Assert
+    assert all(part in text for part in shown)

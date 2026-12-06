@@ -38,8 +38,17 @@ Rules for ``http`` (each closes a way to send the credential elsewhere):
 * ``upstream`` is ``https://`` with ONE exact host name (no wildcard, no
   user info, no query); the agent sends only a method and a path below it.
 * ``allow`` lists ``METHOD /path`` rules relative to the upstream's path. A
-  ``*`` matches one path segment; a final ``**`` matches the rest. Nothing
-  else is a pattern.
+  ``*`` matches one path segment; a final ``**`` matches the rest, and needs
+  ``allow_broad: true`` (the question then says BROAD). A rule may end with
+  `` ?a,b``: only those query parameter names are then allowed. Nothing else
+  is a pattern; literal segments are plain (no ``%`` or ``;``).
+* ``pass_headers`` cannot name a header the keeper controls (``Host``,
+  ``Authorization``, ``Transfer-Encoding``, ...).
+
+Rules for ``ssh_cert``: ``validity`` defaults to 2 minutes (at most 1 hour);
+``force_command`` limits every certificate to one command. A revoke stops
+NEW certificates only; one already issued works until it expires (or until
+the targets load the keeper's revocation list, ``secret export-ssh-krl``).
 """
 
 from __future__ import annotations
@@ -61,6 +70,34 @@ METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 DEFAULT_HEADER = "Authorization: Bearer {secret}"
 #: Placeholders a header template may use: the value, or ``base64(value)``.
 PLACEHOLDERS = ("{secret}", "{secret_base64}")
+#: Never from the agent, whatever the policy lists (also refused in policies).
+FORBIDDEN_REQUEST_HEADERS = frozenset(
+    {
+        "host",
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "connection",
+        "content-length",
+        "content-encoding",
+        "transfer-encoding",
+        "te",
+        "trailer",
+        "upgrade",
+        "keep-alive",
+        "expect",
+        "accept-encoding",
+        "range",
+        "if-range",
+        "forwarded",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-http-method-override",
+        "x-http-method",
+        "x-method-override",
+    }
+)
 SSH_EXTENSIONS = (
     "permit-pty",
     "permit-port-forwarding",
@@ -74,7 +111,9 @@ _HOST_RE = re.compile(
     r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*"
 )
 _TOKEN_RE = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}")
-_SEGMENT_RE = re.compile(r"[A-Za-z0-9._~!$&'()+,;=:@%-]+")
+_SEGMENT_RE = re.compile(r"[A-Za-z0-9._~!$&'()+,=:@-]+")
+_QNAME_RE = re.compile(r"[A-Za-z0-9._\[\]-]{1,64}")
+_NUMERIC_LABEL = re.compile(r"(0x[0-9a-f]*|[0-9]+)")
 _BASE_RE = re.compile(r"(/[A-Za-z0-9._~!$&'()+,;=:@%-]+)*/?")
 _PRINCIPAL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,127}")
 
@@ -87,20 +126,31 @@ class HttpUse:
     base: str  # path prefix of the upstream, no trailing slash ("" or "/v4")
     header_name: str
     header_template: str  # the value, with a placeholder
-    allow: Tuple[Tuple[str, Tuple[str, ...]], ...]  # (method, segments)
+    #: (method, segments, allowed query names or None for any)
+    allow: Tuple[Tuple[str, Tuple[str, ...], Optional[Tuple[str, ...]]], ...]
     pass_headers: Tuple[str, ...] = ()
+    broad: bool = False
 
     def origin(self) -> str:
         port = "" if self.port == 443 else f":{self.port}"
         return f"https://{self.host}{port}"
 
     def describe(self) -> str:
-        rules = ", ".join(f"{m} {'/' + '/'.join(s)}" for m, s in self.allow)
-        return f"HTTPS to {self.origin()}{self.base} only: {rules}"
+        rules = ", ".join(
+            f"{m} {'/' + '/'.join(s)}" + ("" if q is None else " ?" + ",".join(q))
+            for m, s, q in self.allow
+        )
+        broad = "BROAD (a ** rule reaches every path below it); " if self.broad else ""
+        return f"{broad}HTTPS to {self.origin()}{self.base} only: {rules}"
 
-    def allows(self, method: str, segments: Tuple[str, ...]) -> bool:
+    def allows(
+        self, method: str, segments: Tuple[str, ...], names: Tuple[str, ...] = ()
+    ) -> bool:
         return any(
-            m == method and _match(pattern, segments) for m, pattern in self.allow
+            m == method
+            and _match(pattern, segments)
+            and (q is None or set(names) <= set(q))
+            for m, pattern, q in self.allow
         )
 
 
@@ -132,7 +182,14 @@ def _upstream(text: Any) -> "tuple[str, int, str]":
         )
     host, _, port_text = authority.partition(":")
     host = host.lower()
-    if not _HOST_RE.fullmatch(host) or host.replace(".", "").isdigit():
+    if (
+        not _HOST_RE.fullmatch(host)
+        or _NUMERIC_LABEL.fullmatch(host.rsplit(".", 1)[-1])
+        or any(
+            _NUMERIC_LABEL.fullmatch(lab) and lab.startswith("0x")
+            for lab in host.split(".")
+        )
+    ):
         raise SecretError(
             f"http.upstream: '{host}' is not a host name (an IP address or a "
             "pattern is not accepted: the certificate is checked for the name)"
@@ -162,9 +219,17 @@ def _header(text: Any) -> "tuple[str, str]":
     return name.strip(), value
 
 
-def _rule(text: Any) -> "tuple[str, Tuple[str, ...]]":
-    method, _, path = str(text).strip().partition(" ")
-    path = path.strip()
+def _rule(text: Any) -> "tuple[str, Tuple[str, ...], Optional[Tuple[str, ...]]]":
+    method, _, rest = str(text).strip().partition(" ")
+    path, _, query = rest.strip().partition(" ")
+    path, query = path.strip(), query.strip()
+    names = None
+    if query:
+        if not query.startswith("?"):
+            raise SecretError(f"http.allow: '{text}': query names follow '?'")
+        names = tuple(n for n in query[1:].split(",") if n)
+        if not names or not all(_QNAME_RE.fullmatch(n) for n in names):
+            raise SecretError(f"http.allow: '{text}': bad query parameter names")
     if method not in METHODS:
         raise SecretError(
             f"http.allow: '{text}': the method must be one of {' '.join(METHODS)}"
@@ -177,18 +242,29 @@ def _rule(text: Any) -> "tuple[str, Tuple[str, ...]]":
             continue
         if part == "*":
             continue
-        if not _SEGMENT_RE.fullmatch(part) or part in (".", ".."):
+        if (
+            not _SEGMENT_RE.fullmatch(part)
+            or part == "."
+            or part.startswith("..")
+            or part.endswith(".")
+        ):
             raise SecretError(
                 f"http.allow: '{text}': a segment is a literal, '*' (one "
                 "segment) or a final '**' (the rest)"
             )
-    return method, parts
+    return method, parts, names
 
 
 def _http(section: Any) -> HttpUse:
     if not isinstance(section, Mapping):
         raise SecretError("http: expected a mapping")
-    unknown = set(section) - {"upstream", "header", "allow", "pass_headers"}
+    unknown = set(section) - {
+        "upstream",
+        "header",
+        "allow",
+        "pass_headers",
+        "allow_broad",
+    }
     if unknown:
         raise SecretError(f"http: unknown key(s): {', '.join(sorted(unknown))}")
     host, port, base = _upstream(section.get("upstream"))
@@ -200,14 +276,24 @@ def _http(section: Any) -> HttpUse:
     for h in passed:
         if not _TOKEN_RE.fullmatch(h):
             raise SecretError(f"http.pass_headers: bad header name '{h}'")
+        if h in FORBIDDEN_REQUEST_HEADERS or h == name.lower():
+            raise SecretError(f"http.pass_headers: '{h}' is the keeper's own header")
+    allow = tuple(_rule(r) for r in rules)
+    broad = any(parts and parts[-1] == "**" for _, parts, _ in allow)
+    if broad and section.get("allow_broad") is not True:
+        raise SecretError(
+            "http.allow: a '**' rule reaches every path below it; list exact "
+            "paths, or set allow_broad: true (the question then says BROAD)"
+        )
     return HttpUse(
         host=host,
         port=port,
         base=base,
         header_name=name,
         header_template=template,
-        allow=tuple(_rule(r) for r in rules),
+        allow=allow,
         pass_headers=passed,
+        broad=broad,
     )
 
 
@@ -215,9 +301,10 @@ def _http(section: Any) -> HttpUse:
 @dataclass(frozen=True)
 class SshCertUse:
     principals: Tuple[str, ...]
-    validity_s: int = 300
+    validity_s: int = 120
     extensions: Tuple[str, ...] = ()
     source_addresses: Tuple[str, ...] = ()
+    force_command: str = ""
 
     def describe(self) -> str:
         where = (
@@ -226,9 +313,15 @@ class SshCertUse:
             else ""
         )
         ext = ", ".join(self.extensions) if self.extensions else "no forwarding, no pty"
+        command = (
+            f"only the command '{self.force_command}'"
+            if self.force_command
+            else "ANY command"
+        )
         return (
-            f"SSH certificates for {', '.join(self.principals)} only, each valid "
-            f"{format_ttl(self.validity_s)} ({ext}{where})"
+            f"SSH certificates for {', '.join(self.principals)} only, {command}, "
+            f"each valid {format_ttl(self.validity_s)} ({ext}{where}); a revoke "
+            "stops new certificates, one already issued works until it expires"
         )
 
 
@@ -240,6 +333,7 @@ def _ssh_cert(section: Any) -> SshCertUse:
         "validity",
         "extensions",
         "source_addresses",
+        "force_command",
     }
     if unknown:
         raise SecretError(f"ssh_cert: unknown key(s): {', '.join(sorted(unknown))}")
@@ -249,7 +343,7 @@ def _ssh_cert(section: Any) -> SshCertUse:
     for p in principals:
         if not _PRINCIPAL_RE.fullmatch(str(p)):
             raise SecretError(f"ssh_cert.principals: bad principal '{p}'")
-    validity = parse_ttl(section.get("validity", "5m"))
+    validity = parse_ttl(section.get("validity", "2m"))
     if validity > MAX_CERT_VALIDITY_S:
         raise SecretError(
             f"ssh_cert.validity: at most {format_ttl(MAX_CERT_VALIDITY_S)}"
@@ -266,7 +360,11 @@ def _ssh_cert(section: Any) -> SshCertUse:
             sources.append(str(ipaddress.ip_network(str(s), strict=False)))
         except ValueError:
             raise SecretError(f"ssh_cert.source_addresses: bad address '{s}'") from None
+    command = str(section.get("force_command") or "")
+    if len(command) > 512 or any(ord(c) < 32 or ord(c) > 126 for c in command):
+        raise SecretError("ssh_cert.force_command: one printable line (at most 512)")
     return SshCertUse(
+        force_command=command,
         principals=tuple(str(p) for p in principals),
         validity_s=validity,
         extensions=extensions,
@@ -294,7 +392,7 @@ class UsePolicy:
         tail = (
             "the agent never receives the value"
             if not self.releasable
-            else "the value may also be released (read-granted)"
+            else "the value IS ALSO RELEASED to the agent if it asks (read-granted)"
         )
         return f"{'; '.join(uses)}; {tail}"
 

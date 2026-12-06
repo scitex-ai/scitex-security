@@ -25,12 +25,14 @@ through it. Needs OpenSSH's ``ssh-keygen``, ``ssh-agent`` and ``ssh-add``.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import os
 import re
 import secrets
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
 import time
@@ -48,6 +50,11 @@ KEY_TYPES = (
     "ssh-rsa",
 )
 MAX_PUBLIC_KEY = 16 * 1024
+MIN_RSA_BITS = 2048
+#: Prefix of the private agents' socket directories (swept at keeper start).
+AGENT_DIR_PREFIX = "scitex-sk-"
+#: Short base directory: a Unix socket path is limited to about 108 bytes.
+AGENT_DIR_BASE = "/tmp" if Path("/tmp").is_dir() else None
 #: Certificates start this much in the past (clock skew between hosts).
 BACKDATE_S = 60
 _PUB_RE = re.compile(r"(\S+) ([A-Za-z0-9+/]+={0,3})(?: [^\r\n]*)?")
@@ -71,19 +78,63 @@ def check_public_key(text: str) -> str:
             "public_key: one plain OpenSSH public key (ed25519, ecdsa or rsa); "
             "not a certificate, not a private key"
         )
+    fields = _blob_fields(m.group(2))
+    if not fields or fields[0] != m.group(1).encode():
+        raise SecretError("public_key: the key's type does not match its label")
+    if m.group(1) == "ssh-rsa":
+        modulus = fields[2] if len(fields) > 2 else b""
+        bits = int.from_bytes(modulus, "big").bit_length()
+        if bits < MIN_RSA_BITS:
+            raise SecretError(f"public_key: RSA keys need at least {MIN_RSA_BITS} bits")
     return f"{m.group(1)} {m.group(2)}"
+
+
+def _blob_fields(b64: str) -> list:
+    """The length-prefixed strings of an OpenSSH public key blob."""
+    try:
+        blob = base64.b64decode(b64, validate=True)
+    except ValueError:
+        return []
+    out, i = [], 0
+    while i + 4 <= len(blob) and len(out) < 8:
+        (n,) = struct.unpack(">I", blob[i : i + 4])
+        if i + 4 + n > len(blob):
+            return []
+        out.append(blob[i + 4 : i + 4 + n])
+        i += 4 + n
+    return out if i == len(blob) else []
+
+
+def sweep_stale_agents(older_than_s: float = 120.0) -> int:
+    """Remove private-agent directories a killed keeper left behind."""
+    root = Path(AGENT_DIR_BASE or tempfile.gettempdir())
+    gone = 0
+    for d in root.glob(AGENT_DIR_PREFIX + "*"):
+        try:
+            st = d.lstat()
+        except OSError:
+            continue
+        if st.st_uid == os.getuid() and time.time() - st.st_mtime > older_than_s:
+            shutil.rmtree(d, ignore_errors=True)
+            gone += 1
+    return gone
+
+
+def _agent_argv(sock: Path) -> list:
+    """ssh-agent, killed by the kernel if the keeper dies (``setpriv``)."""
+    argv = [_tool("ssh-agent"), "-D", "-a", str(sock)]
+    setpriv = shutil.which("setpriv")
+    return [setpriv, "--pdeathsig", "KILL", *argv] if setpriv else argv
 
 
 @contextlib.contextmanager
 def _agent_holding(key: bytes) -> Iterator[dict]:
     """An ``ssh-agent`` of our own, holding ``key`` (read from a pipe), for
     the length of the ``with`` block. Its socket is in a 0700 directory."""
-    work = Path(
-        tempfile.mkdtemp(prefix="sk-", dir="/tmp" if Path("/tmp").is_dir() else None)
-    )
+    work = Path(tempfile.mkdtemp(prefix=AGENT_DIR_PREFIX, dir=AGENT_DIR_BASE))
     sock = work / "a"
     agent = subprocess.Popen(
-        [_tool("ssh-agent"), "-D", "-a", str(sock)],
+        _agent_argv(sock),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -178,6 +229,8 @@ def certify(
             argv += ["-O", ext]
         if use.source_addresses:
             argv += ["-O", "source-address=" + ",".join(use.source_addresses)]
+        if use.force_command:
+            argv += ["-O", "force-command=" + use.force_command]
         with _agent_holding(key) as env:
             ca = _listed(env)
             (work / "ca.pub").write_text(ca + "\n")
@@ -198,6 +251,38 @@ def certify(
         shutil.rmtree(work, ignore_errors=True)
 
 
-__all__ = ["ca_public_key", "certify", "check_public_key"]
+def revocation_list(key: bytes, serials) -> bytes:
+    """An OpenSSH key revocation list (KRL) of the given certificate serials,
+    signed by the CA ``key``; targets load it with ``RevokedKeys``."""
+    work = Path(tempfile.mkdtemp(prefix="sc-"))
+    try:
+        spec = work / "spec"
+        spec.write_text("".join(f"serial: {int(n)}\n" for n in serials))
+        with _agent_holding(key) as env:
+            (work / "ca.pub").write_text(_listed(env) + "\n")
+            made = subprocess.run(
+                [
+                    _tool("ssh-keygen"), "-q", "-k", "-f", str(work / "krl"),
+                    "-s", str(work / "ca.pub"), str(spec),
+                ],
+                capture_output=True,
+                env=env,
+                timeout=30,
+                check=False,
+            )  # fmt: skip
+        if made.returncode != 0:
+            raise SecretError("ssh-keygen could not write the revocation list")
+        return (work / "krl").read_bytes()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+__all__ = [
+    "ca_public_key",
+    "certify",
+    "check_public_key",
+    "revocation_list",
+    "sweep_stale_agents",
+]
 
 # EOF

@@ -69,6 +69,8 @@ MAX_LINE = 2 * MAX_SECRET_BYTES
 MAX_CLIENT_LINE = 2 * 1024 * 1024
 #: Seconds a caller has to send its request, in total.
 REQUEST_DEADLINE_S = 15.0
+#: Connections answered at once; more are told the keeper is busy.
+MAX_CONNECTIONS = 16
 _CLIENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 #: What the relay passes on, per field. Everything else is dropped.
 _CLIENT_FIELDS = (
@@ -223,6 +225,46 @@ def _answer(engine: GrantEngine, conn: socket.socket, roles: dict) -> None:
         pass
 
 
+def harden_process() -> None:
+    """The keeper holds decrypted values in memory: no core dumps, and not
+    dumpable (other processes of the same user cannot attach or read its
+    memory through /proc)."""
+    import ctypes
+    import resource
+
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ValueError, OSError):
+        warn("could not disable core dumps for the keeper")
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
+            warn("could not mark the keeper non-dumpable")
+    except (OSError, AttributeError):
+        warn("could not mark the keeper non-dumpable")
+
+
+def _busy(conn: socket.socket) -> None:
+    try:
+        conn.settimeout(2.0)
+        conn.sendall(
+            json.dumps({"ok": False, "error": "the keeper is busy; try again"}).encode()
+            + b"\n"
+        )
+    except OSError:
+        pass
+    finally:
+        conn.close()
+
+
+def _serve_one(engine, conn, roles, slots) -> None:
+    try:
+        with conn:
+            _answer(engine, conn, roles)
+    finally:
+        slots.release()
+
+
 def _claim_socket(path: Path) -> None:
     """Refuse a path that is not ours to replace; clear a dead socket."""
     try:
@@ -260,8 +302,10 @@ def serve(
     group); file permissions decide who can reach the keeper, and
     ``allowed_uids`` narrows it further. ``relay_uids`` are the accounts
     whose requests carry a relay client name; ``admin_uids`` are added to
-    the keeper's own account and root as administrators. Requests are
-    answered one at a time, each within a fixed time.
+    the keeper's own account and root as administrators. Each connection
+    is answered on its own thread (at most :data:`MAX_CONNECTIONS` at once),
+    and agent-blind uses are limited by a :class:`UseLimiter`, so a slow
+    upstream never holds up status, revoke or administration.
     """
     if not hasattr(socket, "SO_PEERCRED"):
         raise SecretError("the keeper needs Linux (SO_PEERCRED) to identify callers")
@@ -274,6 +318,13 @@ def serve(
         "admin": {os.getuid(), 0} | set(admin_uids),
     }
     _claim_socket(path)
+    harden_process()
+    from ._grant_use import UseLimiter
+    from ._use_ssh import sweep_stale_agents
+
+    sweep_stale_agents()
+    engine.use_limiter = UseLimiter(engine.settings.max_concurrent_uses)
+    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
     engine.state.prepare()
     records = engine.state.verify_audit()  # a broken record stops the keeper
     stop = stop or threading.Event()
@@ -306,8 +357,12 @@ def serve(
                         complained = exc.message
                         warn(complained)
                 continue
-            with conn:
-                _answer(engine, conn, roles)
+            if not slots.acquire(blocking=False):
+                _busy(conn)
+                continue
+            threading.Thread(
+                target=_serve_one, args=(engine, conn, roles, slots), daemon=True
+            ).start()
     finally:
         server.close()
         path.unlink(missing_ok=True)

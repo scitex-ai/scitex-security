@@ -279,6 +279,7 @@ class GrantEngine:
                         answer_within_s=self.settings.approval_window_s,
                         factors=tuple(f.name for f in self.factors),
                         use=grant.use,
+                        releasable=policy.releasable,
                     )
                 )
             except Exception as exc:  # a plug-in may raise anything

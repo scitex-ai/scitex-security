@@ -90,7 +90,7 @@ def test_the_operator_is_told_the_allowed_use_in_the_question(blind_keeper):
     assert (
         f"https://localhost:{good.port}/api/v1" in question,
         "GET /zones/*" in question,
-        "without receiving it" in question,
+        "USE ONLY" in question,
     ) == (True, True, True)
 
 
@@ -283,3 +283,32 @@ def test_the_python_api_says_when_there_is_no_grant_then_works(as_agent):
         (r.status, r.json(), r.header("content-type")),
         [g["uses"] for g in use.status()],
     ) == (True, "pending", (200, {"zone": "z2"}, "application/json"), [1])
+
+
+def test_the_keeper_itself_refuses_to_release_a_use_only_secret(blind_keeper):
+    # Arrange: a raw protocol request, no client code involved
+    k, _ = blind_keeper
+    k.agent("request", NAME, "--reason", REASON)
+    k.approve()
+    k.agent("grant-status")
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(30)
+    conn.connect(str(k.sock))
+    # Act
+    conn.sendall(
+        json.dumps({"v": 2, "op": "read", "agent": "agent-a", "name": NAME}).encode()
+        + b"\n"
+    )
+    data = b""
+    while b"\n" not in data:
+        data += conn.recv(65536)
+    conn.close()
+    answer = json.loads(data)
+    audit = (k.ge.state / "audit.jsonl").read_text().splitlines()
+    # Assert: the refusal and its record come from the keeper process
+    assert (
+        answer["ok"],
+        "secret_b64" in answer,
+        json.loads(audit[-1])["event"],
+        "use only" in json.loads(audit[-1])["reason"],
+    ) == (False, False, "read-refused", True)

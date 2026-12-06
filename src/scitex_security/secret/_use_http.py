@@ -5,47 +5,48 @@
 """The key-injecting HTTP proxy: one request, credential added by the keeper.
 
 The agent names a secret, a method, a path (and optionally a query, a few
-headers and a body). The keeper builds the request to the ONE upstream
-fixed in the secret's use policy, adds the credential header, sends it over
-verified TLS and returns the response without the credential. The agent
-never receives the token.
-
-How each way back to the token is closed:
+headers and a body). The keeper checks it (``_use_http_check``), builds the
+request to the ONE upstream fixed in the secret's use policy, adds the
+credential header, sends it over verified TLS and returns the response
+without the credential. The agent never receives the token.
 
 ==================================  ==========================================
 the agent picks host or scheme      it cannot: only a path is taken; the
                                     origin comes from the policy (https only)
-absolute-form, ``//host``, ``@``    the path must be ``/`` + plain segments;
-                                    the connection goes to the policy's host
-                                    whatever the path says
+paths read differently upstream     one canonical form is matched and sent;
+                                    ``;``, ``%25``, dot segments, non-ASCII
+                                    and encoded separators are refused
 CR/LF or odd bytes (smuggling)      refused in paths, queries, header names
-                                    and values; ``Host``, ``Content-Length``,
-                                    ``Transfer-Encoding`` etc. are the
+                                    and values; framing headers are the
                                     keeper's own
-paths outside the allow-list        refused before the secret is decrypted
-DNS rebinding, internal targets     resolved ONCE; every address must be
-                                    public (or listed in
-                                    ``upstream_private_ok``); the connection
+DNS rebinding, internal targets     resolved ONCE, within the deadline; every
+                                    address must be public (and not NAT64,
+                                    6to4, Teredo, IPv4-compatible or
+                                    site-local) unless in
+                                    ``upstream_private_ok``; the connection
                                     is made to the checked address
 TLS                                 certificate and host name verified; no
                                     fallback; TLS 1.2 or newer
-redirects                           never followed; ``Location`` is returned
-                                    with any echo removed
-echoes (headers, error pages)       every copy of the token, of the full
-                                    header value and of common encodings is
-                                    replaced in passed headers and the body
-compressed bodies                   ``Accept-Encoding: identity``; anything
-                                    else is refused (it could not be checked)
+redirects                           never followed
+compressed or encoded transfers     ``Accept-Encoding: identity``; any other
+                                    content or transfer coding, a compressed
+                                    content type or a body that starts like a
+                                    compressed file is refused (it could not
+                                    be checked)
+echoes                              ``_use_echo`` removes the token in many
+                                    encodings from the body and the passed
+                                    headers; a token split across headers is
+                                    refused
 reusable session state              ``Set-Cookie`` and other non-listed
                                     response headers are dropped
-oversized or slow responses         byte limits both ways (refused, never cut:
-                                    a cut could split an echo); one deadline
-                                    for the whole exchange
+oversized or slow responses         byte limits both ways (refused, never
+                                    cut); one deadline for the whole exchange
 ==================================  ==========================================
 
 What remains: the agent can do whatever the allowed paths permit while its
 grant lives, and an upstream that transforms the token (hashes it, shows a
-part of it) is not detected. Allow only paths that do not mint credentials.
+part of it, encrypts it) is not detected. Never allow paths that reflect
+requests or return or mint credentials.
 """
 
 from __future__ import annotations
@@ -53,55 +54,18 @@ from __future__ import annotations
 import base64
 import http.client
 import ipaddress
-import json
-import re
 import socket
 import ssl
 import threading
 import time
-import urllib.parse
 from dataclasses import dataclass
-from typing import Callable, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Iterable, Optional, Sequence, Tuple
 
 from ._common import SecretError
+from ._use_echo import MIN_SECRET, echo_forms, found, redact
+from ._use_http_check import Outgoing, Refused, check_request  # noqa: F401
 from ._use_policy import HttpUse
 
-#: Request headers an agent may set (lower case), besides ``pass_headers``.
-PASSED_REQUEST_HEADERS = frozenset(
-    {
-        "accept",
-        "accept-language",
-        "content-type",
-        "user-agent",
-        "if-match",
-        "if-none-match",
-        "if-modified-since",
-        "if-unmodified-since",
-        "idempotency-key",
-        "x-request-id",
-    }
-)
-#: Never from the agent, whatever the policy lists.
-FORBIDDEN_REQUEST_HEADERS = frozenset(
-    {
-        "host",
-        "authorization",
-        "proxy-authorization",
-        "cookie",
-        "connection",
-        "content-length",
-        "transfer-encoding",
-        "te",
-        "trailer",
-        "upgrade",
-        "keep-alive",
-        "expect",
-        "accept-encoding",
-        "forwarded",
-        "x-forwarded-for",
-        "x-forwarded-host",
-    }
-)
 #: Response headers passed back (lower case); prefixes end with ``-``.
 PASSED_RESPONSE_HEADERS = frozenset(
     {
@@ -119,17 +83,45 @@ PASSED_RESPONSE_HEADERS = frozenset(
     }
 )
 PASSED_RESPONSE_PREFIXES = ("x-ratelimit-", "ratelimit-")
-MAX_PATH = 2048
-MAX_QUERY = 4096
-MAX_HEADERS = 32
-MAX_HEADER_VALUE = 4096
-MIN_SECRET = 8
-REDACTED = b"[REDACTED-BY-KEEPER]"
-
-_PATH_CHARS = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%/-]*")
-_QUERY_CHARS = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*")
-_PCT = re.compile(r"%(?![0-9A-Fa-f]{2})")
-_TOKEN_RE = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}")
+#: Content types that are compressed containers; refused.
+COMPRESSED_TYPES = (
+    "application/gzip",
+    "application/x-gzip",
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/zstd",
+    "application/x-bzip2",
+    "application/x-xz",
+    "application/x-7z-compressed",
+    "application/x-compress",
+    "application/x-brotli",
+    "application/brotli",
+)
+#: How compressed formats start.
+COMPRESSED_MAGIC = (
+    b"\x1f\x8b",  # gzip
+    b"\x78\x01",
+    b"\x78\x5e",
+    b"\x78\x9c",
+    b"\x78\xda",  # zlib
+    b"BZh",  # bzip2
+    b"\xfd7zXZ\x00",  # xz
+    b"\x28\xb5\x2f\xfd",  # zstd
+    b"PK\x03\x04",  # zip
+    b"7z\xbc\xaf\x27\x1c",  # 7z
+)
+#: Addresses that look global but reach internal ones (refused unless listed).
+INTERNAL_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "64:ff9b::/96",  # NAT64, well-known prefix
+        "64:ff9b:1::/48",  # NAT64, local-use prefix
+        "::/96",  # IPv4-compatible
+        "fec0::/10",  # site-local (deprecated)
+        "2001::/32",  # Teredo
+        "2002::/16",  # 6to4
+    )
+)
 
 Resolver = Callable[..., Sequence]
 
@@ -141,113 +133,6 @@ class Limits:
     timeout_s: float = 20.0
     private_ok: Tuple[str, ...] = ()  # CIDRs an upstream may resolve to anyway
     ca_file: Optional[str] = None  # trust only this CA bundle (else the system's)
-
-
-@dataclass(frozen=True)
-class Outgoing:
-    """A checked request, before the credential is added."""
-
-    method: str
-    path: str  # relative to the upstream base, starts with /
-    query: str
-    headers: Tuple[Tuple[str, str], ...]
-    body: bytes
-    dropped: Tuple[str, ...]
-
-
-class Refused(SecretError):
-    """The request breaks a rule (nothing was sent upstream)."""
-
-
-# ------------------------------------------------------------------ checks
-def _check_path(path: str) -> Tuple[str, ...]:
-    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
-        raise Refused("path: must start with a single / (no scheme, no host)")
-    if len(path) > MAX_PATH or not _PATH_CHARS.fullmatch(path) or _PCT.search(path):
-        raise Refused("path: only plain URL path characters are allowed")
-    segments = tuple(path[1:].split("/"))
-    for seg in segments:
-        plain = urllib.parse.unquote(seg)
-        if (
-            plain in (".", "..")
-            or any(c in plain for c in "/\\")
-            or any(ord(c) < 32 or ord(c) == 127 for c in plain)
-        ):
-            raise Refused(
-                "path: no dot segments and no encoded '/', '\\' or control characters"
-            )
-    return segments
-
-
-def _check_query(query: str) -> str:
-    query = query or ""
-    if (
-        not isinstance(query, str)
-        or len(query) > MAX_QUERY
-        or not _QUERY_CHARS.fullmatch(query)
-        or _PCT.search(query)
-    ):
-        raise Refused("query: only plain URL query characters are allowed")
-    return query
-
-
-def _header_pairs(headers) -> List[Tuple[str, str]]:
-    if headers is None:
-        return []
-    if isinstance(headers, Mapping):
-        pairs = list(headers.items())
-    else:
-        pairs = [tuple(p) for p in headers]
-    if len(pairs) > MAX_HEADERS:
-        raise Refused(f"headers: at most {MAX_HEADERS}")
-    out = []
-    for pair in pairs:
-        if len(pair) != 2:
-            raise Refused("headers: give name/value pairs")
-        name, value = str(pair[0]), str(pair[1])
-        if not _TOKEN_RE.fullmatch(name):
-            raise Refused("headers: a header name has characters a name cannot have")
-        if len(value) > MAX_HEADER_VALUE or any(
-            ord(c) < 32 or ord(c) > 126 for c in value.replace("\t", " ")
-        ):
-            raise Refused(
-                f"headers: the value of {name} has control or non-ASCII characters"
-            )
-        out.append((name, value))
-    return out
-
-
-def check_request(use: HttpUse, request: Mapping, limits: Limits) -> Outgoing:
-    """Validate what the agent asked for against the policy. Nothing is
-    decrypted or sent before this has passed."""
-    method = str(request.get("method") or "").upper()
-    if method not in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"):
-        raise Refused(f"method {method or '(none)'} is not supported")
-    path = request.get("path")
-    segments = _check_path(path)
-    query = _check_query(request.get("query") or "")
-    if not use.allows(method, segments):
-        raise Refused(f"{method} {path} is not on this secret's allow-list")
-    allowed = (PASSED_REQUEST_HEADERS | set(use.pass_headers)) - (
-        FORBIDDEN_REQUEST_HEADERS | {use.header_name.lower()}
-    )
-    kept, dropped = [], []
-    for name, value in _header_pairs(request.get("headers")):
-        (kept if name.lower() in allowed else dropped).append((name, value))
-    try:
-        body = base64.b64decode(str(request.get("body_b64") or ""), validate=True)
-    except ValueError:
-        raise Refused("body_b64 is not base64") from None
-    if len(body) > limits.max_request_bytes:
-        raise Refused(f"request body over {limits.max_request_bytes} bytes")
-    return Outgoing(
-        method=method,
-        path=path,
-        query=query,
-        headers=tuple(kept),
-        body=body,
-        dropped=tuple(sorted({n.lower() for n, _ in dropped})),
-    )
 
 
 # ----------------------------------------------------------------- secret
@@ -275,64 +160,51 @@ def credential_value(use: HttpUse, token: str) -> str:
     )
 
 
-def echo_forms(token: str, value: str) -> List[bytes]:
-    """Byte strings whose presence in a response would hand the credential
-    back: the token, the whole header value and their usual encodings."""
-    forms = set()
-    for text in {token, value}:
-        raw = text.encode()
-        forms.update(
-            {
-                raw,
-                urllib.parse.quote(text, safe="").encode(),
-                urllib.parse.quote_plus(text, safe="").encode(),
-                json.dumps(text)[1:-1].encode(),
-                json.dumps(text, ensure_ascii=False)[1:-1].replace("/", "\\/").encode(),
-                base64.b64encode(raw),
-                base64.b64encode(raw).rstrip(b"="),
-                base64.urlsafe_b64encode(raw).rstrip(b"="),
-            }
-        )
-    # Longest first, so a form that contains another is replaced whole.
-    return sorted((f for f in forms if len(f) >= MIN_SECRET), key=len, reverse=True)
-
-
-def redact(data: bytes, forms: Iterable[bytes]) -> "tuple[bytes, int]":
-    hits = 0
-    for form in forms:
-        n = data.count(form)
-        if n:
-            hits += n
-            data = data.replace(form, REDACTED)
-    return data, hits
-
-
 # ----------------------------------------------------------- resolve, pin
-def _networks(cidrs: Iterable[str]):
-    return [ipaddress.ip_network(c, strict=False) for c in cidrs]
+def _internal(ip) -> bool:
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return not ip.is_global or any(ip in net for net in INTERNAL_NETWORKS)
+
+
+def _resolve_within(resolve, host: str, port: int, seconds: float):
+    box: dict = {}
+
+    def run() -> None:
+        try:
+            box["infos"] = resolve(host, port, 0, socket.SOCK_STREAM)
+        except Exception as exc:  # any failure means: not resolved
+            box["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(max(0.0, seconds))
+    if worker.is_alive():
+        raise SecretError(f"resolving {host} took too long")
+    if "error" in box:
+        raise SecretError(f"cannot resolve {host}")
+    return box["infos"]
 
 
 def pin_address(
-    host: str, port: int, private_ok: Iterable[str] = (), resolve: Resolver = None
+    host: str,
+    port: int,
+    private_ok: Iterable[str] = (),
+    resolve: Resolver = None,
+    timeout: float = 10.0,
 ) -> str:
-    """Resolve ``host`` once and return the address to connect to.
-
-    Refused when ANY address is not public (loopback, private, link-local,
-    multicast, reserved...) unless it is inside ``private_ok``: an answer
-    that mixes a public and an internal address is how rebinding starts.
-    """
-    resolve = resolve or socket.getaddrinfo
-    try:
-        infos = resolve(host, port, 0, socket.SOCK_STREAM)
-    except (OSError, UnicodeError):
-        raise SecretError(f"cannot resolve {host}") from None
-    allowed = _networks(private_ok)
+    """Resolve ``host`` once, within ``timeout`` seconds, and return the
+    address to connect to. Refused when ANY address is internal (loopback,
+    private, link-local, reserved, or a global-looking prefix that maps to
+    one) unless it is inside ``private_ok``."""
+    infos = _resolve_within(resolve or socket.getaddrinfo, host, port, timeout)
+    allowed = [ipaddress.ip_network(c, strict=False) for c in private_ok]
     addrs = []
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
         if ip.version == 6 and ip.ipv4_mapped:
             ip = ip.ipv4_mapped
-        if not ip.is_global and not any(ip in net for net in allowed):
+        if _internal(ip) and not any(ip in net for net in allowed):
             raise SecretError(
                 f"{host} resolves to a non-public address; refusing to send "
                 "the credential there"
@@ -369,6 +241,22 @@ def tls_context(ca_file: Optional[str]) -> ssl.SSLContext:
 
 
 # ---------------------------------------------------------------- forward
+def _check_codings(resp) -> None:
+    """Refuse anything but a plain body the keeper can read and scan."""
+    transfer = resp.getheader("Transfer-Encoding")
+    if transfer is not None and transfer.strip().lower() != "chunked":
+        raise SecretError("the upstream used a transfer coding the keeper refuses")
+    coding = resp.getheader("Content-Encoding")
+    if coding is not None and coding.strip().lower() != "identity":
+        raise SecretError(
+            "the upstream sent an encoded body, which the keeper cannot check "
+            "for the credential; refused"
+        )
+    ctype = (resp.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+    if ctype in COMPRESSED_TYPES:
+        raise SecretError("the upstream sent a compressed file; refused")
+
+
 def _read_body(resp, limit: int, deadline: float) -> bytes:
     chunks, size = [], 0
     while True:
@@ -393,6 +281,12 @@ def _response_headers(resp, forms) -> "tuple[list, int]":
             clean, n = redact(value.encode("latin-1", "replace"), forms)
             hits += n
             out.append([name, clean.decode("latin-1")])
+    # A token cut into pieces over several headers survives a per-header
+    # scan: look at the passed values joined, in order, and refuse.
+    joined = "".join(v for _, v in out).encode("latin-1", "replace")
+    stripped = "".join(v.strip("<> \t\"'") for _, v in out).encode("latin-1", "replace")
+    if found(joined, forms) or found(stripped, forms):
+        raise SecretError("the credential was split across response headers; refused")
     return out, hits
 
 
@@ -407,18 +301,22 @@ def forward(
     ``status``, ``reason``, ``headers``, ``body_b64``, ``redacted`` (echoes
     removed), ``bytes_out``, ``bytes_in``. Raises :class:`SecretError` for
     anything that prevents a clean answer; the message never holds the token.
+    One deadline covers resolving, connecting and reading.
     """
+    deadline = time.monotonic() + limits.timeout_s
     value = credential_value(use, token)
     forms = echo_forms(token, value)
-    address = pin_address(use.host, use.port, limits.private_ok, resolve)
+    address = pin_address(
+        use.host, use.port, limits.private_ok, resolve, timeout=limits.timeout_s
+    )
+    left = max(0.1, deadline - time.monotonic())
     target = use.base + outgoing.path + (f"?{outgoing.query}" if outgoing.query else "")
-    deadline = time.monotonic() + limits.timeout_s
     conn = _PinnedHTTPS(
         use.host,
         use.port,
         address,
         tls_context(limits.ca_file),
-        timeout=min(10.0, limits.timeout_s),
+        timeout=min(10.0, left),
     )
 
     def cut() -> None:  # one deadline for the whole exchange, headers included
@@ -429,7 +327,7 @@ def forward(
             except OSError:
                 pass
 
-    watchdog = threading.Timer(limits.timeout_s, cut)
+    watchdog = threading.Timer(left, cut)
     watchdog.daemon = True
     watchdog.start()
     try:
@@ -443,13 +341,10 @@ def forward(
                 conn.putheader("Content-Length", str(len(outgoing.body)))
             conn.endheaders(outgoing.body or None)
             resp = conn.getresponse()
-            encoding = (resp.getheader("Content-Encoding") or "identity").lower()
-            if encoding != "identity":
-                raise SecretError(
-                    "the upstream sent a compressed body, which the keeper "
-                    "cannot check for the credential; refused"
-                )
+            _check_codings(resp)
             body = _read_body(resp, limits.max_response_bytes, deadline)
+            if body.startswith(COMPRESSED_MAGIC):
+                raise SecretError("the upstream sent a compressed body; refused")
             headers, hits_h = _response_headers(resp, forms)
             status, reason = resp.status, resp.reason
         except ssl.SSLCertVerificationError:
