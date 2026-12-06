@@ -299,9 +299,7 @@ def test_the_question_lists_what_a_forced_command_certificate_also_allows():
 )
 def test_the_question_says_how_much_of_the_reply_the_agent_sees(response, shown):
     # Arrange
-    data = _http()
-    if response is not None:
-        data["http"]["response"] = response
+    data = _http(response=response)  # None: the default mode
     # Act
     text = parse_policy(data).describe()
     # Assert

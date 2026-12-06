@@ -256,9 +256,7 @@ def test_the_policy_decides_how_much_of_the_reply_the_agent_gets(
     ca, good, *_ = upstreams
     engine, channel, _ = keeper_engine(ge, ca)
     policy = http_policy(good.port)
-    policy["http"].pop("response")
-    if response is not None:
-        policy["http"]["response"] = response
+    policy["http"]["response"] = response  # None: the default mode
     store(ge, engine, NAME, TOKEN, policy)
     approve(engine, channel, NAME)
     # Act
