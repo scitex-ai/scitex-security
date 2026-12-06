@@ -57,7 +57,7 @@ def secret_group() -> None:
          SCITEX_SECURITY_SECRET_FALLBACK_STORES / _REPOS (os.pathsep-separated).
     Restricted secrets (encrypt --restricted) are released only through a
     grant: request -> operator's OK -> read-granted, until it expires.
-    With --policy the keeper uses them instead (secret send-http, secret run-ssh):
+    With --policy the keeper uses them instead (secret exec-http, secret login-ssh):
     the agent never receives the value.
     """
 

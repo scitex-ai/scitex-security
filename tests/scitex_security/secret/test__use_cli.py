@@ -61,11 +61,11 @@ def _leaks(*results) -> bool:
 def test_an_agent_uses_the_secret_through_the_cli_and_never_sees_it(blind_keeper):
     # Arrange
     k, good = blind_keeper
-    before = k.agent("send-http", NAME, "GET", "/zones/z1")
+    before = k.agent("exec-http", NAME, "GET", "/zones/z1")
     asked = k.agent("request", NAME, "--reason", REASON, "--ttl", "10m")
     k.approve()
     # Act
-    used = k.agent("send-http", NAME, "GET", "/zones/z1?x=1", "--include")
+    used = k.agent("exec-http", NAME, "GET", "/zones/z1?x=1", "--include")
     status = json.loads(k.agent("grant-status", "--json").stdout)
     # Assert
     assert (
@@ -116,7 +116,7 @@ def test_the_keepers_audit_log_records_the_use_without_the_token(blind_keeper):
     k.agent("request", NAME, "--reason", REASON)
     k.approve()
     # Act
-    k.agent("send-http", NAME, "GET", "/echo/headers")
+    k.agent("exec-http", NAME, "GET", "/echo/headers")
     raw = (k.ge.state / "audit.jsonl").read_bytes()
     # Assert
     used = [json.loads(line) for line in raw.splitlines() if b'"used"' in line]
@@ -204,8 +204,8 @@ def test_a_fleet_host_uses_the_secret_through_the_relay_and_no_other_host_can(
     host_a.cli("request", NAME, "--reason", REASON)
     k.approve()
     # Act
-    mine = host_a.cli("send-http", NAME, "GET", "/zones/z9")
-    theirs = host_b.cli("send-http", NAME, "GET", "/zones/z9")
+    mine = host_a.cli("exec-http", NAME, "GET", "/zones/z9")
+    theirs = host_b.cli("exec-http", NAME, "GET", "/zones/z9")
     # Assert
     assert (
         (mine.returncode, mine.stdout),

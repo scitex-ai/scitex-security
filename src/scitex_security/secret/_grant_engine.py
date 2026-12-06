@@ -367,8 +367,8 @@ class GrantEngine:
                 raise SecretError(
                     f"'{stem}' is use-only: the keeper never releases it",
                     [
-                        f"  use it through the keeper:  scitex-security secret send-http "
-                        f"{stem} GET /path   (or: secret run-ssh {stem} -- user@host)"
+                        f"  use it through the keeper:  scitex-security secret exec-http "
+                        f"{stem} GET /path   (or: secret login-ssh {stem} -- user@host)"
                     ],
                 )
             mine = [g for g in grants if g.name == name and g.belongs_to(caller)]

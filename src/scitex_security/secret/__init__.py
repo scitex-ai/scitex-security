@@ -31,7 +31,7 @@ Just-in-time grants (``_grant_*`` modules; skill ``10_secret-grants``)
 Agent-blind use (``_use_*`` modules; skill ``12_agent-blind-use``)
     A restricted secret stored with a use policy is used BY the keeper on
     the agent's behalf, never handed over: :mod:`use` (``use.http``,
-    ``use.ssh``) and ``secret send-http`` / ``secret run-ssh`` / ``secret
+    ``use.ssh``) and ``secret exec-http`` / ``secret login-ssh`` / ``secret
     serve-proxy``.
 
 stdout is the payload only; every diagnostic goes to stderr; failures exit
