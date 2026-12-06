@@ -388,6 +388,13 @@ def test_replies_come_back_oldest_first_and_oversized_mail_is_skipped(mail):
     ]
 
 
+def _commands(mail) -> list:
+    """What the client asked the IMAP server to do. CAPABILITY is left out:
+    whether the library asks for it again after login differs between Python
+    versions, and it reads nothing."""
+    return [c for c in mail.post.imap_commands if c != "CAPABILITY"]
+
+
 def test_the_mailbox_is_only_ever_read(mail):
     # Arrange
     channel = mail.channel()
@@ -396,8 +403,7 @@ def test_the_mailbox_is_only_ever_read(mail):
     # Act
     channel.replies(time.time() - 60)
     # Assert
-    assert mail.post.imap_commands == [
-        "CAPABILITY",
+    assert _commands(mail) == [
         "LOGIN",
         "EXAMINE",
         "UID SEARCH",
@@ -569,10 +575,7 @@ def test_check_logs_in_to_both_servers_and_changes_nothing(mail):
     # Act
     channel.check()
     # Assert
-    assert (mail.post.sent, mail.post.imap_commands) == (
-        [],
-        ["CAPABILITY", "LOGIN", "EXAMINE", "LOGOUT"],
-    )
+    assert (mail.post.sent, _commands(mail)) == ([], ["LOGIN", "EXAMINE", "LOGOUT"])
 
 
 def test_check_fails_on_a_wrong_password(mail):
