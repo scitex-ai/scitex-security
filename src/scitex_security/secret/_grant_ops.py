@@ -46,7 +46,7 @@ from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_engine import GrantEngine
 from ._grant_model import Caller, secret_name
 from ._grant_use import USE_OPS, use
-from ._use_policy import encode_policy, parse_policy, policy_path
+from ._use_policy import encode_policy, load_policy, parse_policy, policy_path
 
 CLIENT_OPS = ("request", "status", "read", "revoke") + USE_OPS
 ADMIN_OPS = ("put", "retire")
@@ -128,6 +128,11 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
                 f"restricted secret '{name}' already exists",
                 ["  replace it deliberately:  ... encrypt --restricted --replace"],
             )
+        if payload.get("policy") is None and target.exists():
+            # Replacing the value (a rotation) keeps its use policy: forgetting
+            # --policy must not turn a use-only secret into a releasable one.
+            # To change or drop it, pass a policy (e.g. {release: grant}).
+            policy, _ = load_policy(store, name)
         old_umask = os.umask(0o077)
         work = Path(tempfile.mkdtemp(prefix=".incoming.", dir=str(store)))
         try:

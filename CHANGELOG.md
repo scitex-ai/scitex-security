@@ -7,6 +7,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (agent-blind use; protocol 2)
+
+- Use policies for restricted secrets (`secret encrypt --restricted --policy FILE`): declared by the administrator, checked and kept by the keeper, quoted in the approval question, pinned by SHA-256 in each grant. A secret with a declared use is use-only by default: the keeper refuses to release it. Replacing a value without `--policy` keeps its policy. Secrets without a policy behave as before.
+- Key-injecting HTTP proxy (`http.forward`; `secret send-http`, `secret serve-proxy`): the keeper adds the credential and forwards one request to the single https upstream of the policy, within its `METHOD /path` allow-list, over verified TLS to an address resolved once and checked to be public; redirects are not followed; echoes of the credential are removed and response headers are allow-listed; size and time limits. Keeper settings `upstream_ca_file`, `upstream_private_ok`, `http_timeout`, `http_max_request_bytes`, `http_max_response_bytes`.
+- SSH certificates (`ssh.certify`; `secret run-ssh`, `secret sign-ssh-key`): the keeper signs a throwaway public key with a CA key it holds, for the policy's principals only, valid minutes and never past the grant, with no extensions unless listed. The CA key is never written to disk or returned.
+- `scitex_security.secret.use` (`request`, `status`, `revoke`, `http`, `ssh`, `ssh_certificate`) and `NoGrantError`; uses without a grant exit 3.
+- Relay/socket protocol version 2. A version 1 request is refused with a note naming the side to update; keeper and clients must be updated together.
+
 ### Added (0.6.0)
 
 - Approval factors for secret grants (`secret_grants.factors`, default `[code, totp]`). An answer must satisfy every factor. `totp` is a 6-digit code from the operator's authenticator app (RFC 6238): `secret enroll-totp` creates the secret on the keeper and shows it once as a QR code, `--confirm CODE` activates it. A step is accepted once and only if newer than every earlier one; five wrong codes in ten minutes lock the factor. The approval answer becomes `OK <code> <authenticator code>`, so reading or forging the operator's mail no longer approves. Other factors plug in as `package.module:factory`.

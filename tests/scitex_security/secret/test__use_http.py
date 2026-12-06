@@ -441,22 +441,29 @@ def test_non_public_addresses_are_refused(addresses):
     assert "non-public" in message
 
 
-def test_the_name_is_resolved_once_and_the_checked_address_is_used(blind):
-    # Arrange
-    engine, *_ = blind
+def test_the_name_is_resolved_once_and_the_checked_address_is_used(ge, upstreams):
+    # Arrange: a name the system cannot resolve (its certificate is for that
+    # name); only the keeper's own, checked answer can reach the server, so a
+    # second lookup or a connection by name would fail.
+    ca, _, _, named = upstreams
+    host = "not-this-host.invalid"
+    engine, channel, _ = keeper_engine(ge, ca)
+    upstream = f"https://{host}:{named.port}/api/v1"
+    store(ge, engine, NAME, TOKEN, http_policy(named.port, upstream=upstream))
+    approve(engine, channel, NAME)
     calls = []
 
-    def resolver(host, port, *_):
-        calls.append(host)
+    def resolver(name, port, *_):
+        calls.append(name)
         if len(calls) > 1:  # a rebinding resolver would answer differently now
-            return _resolver("10.9.9.9")(host, port)
-        return _resolver("127.0.0.1")(host, port)
+            return _resolver("10.9.9.9")(name, port)
+        return _resolver("127.0.0.1")(name, port)
 
     engine.resolve = resolver
     # Act
     status = get(engine, "/zones/z1")["status"]
     # Assert
-    assert (status, calls) == (200, ["localhost"])
+    assert (status, calls) == (200, [host])
 
 
 def test_an_unknown_ca_is_refused_with_no_fallback(ge, upstreams):
@@ -528,3 +535,14 @@ def test_a_value_that_cannot_be_a_header_is_refused_when_stored(ge, upstreams, v
     message = message_of(store, ge, engine, NAME, value, http_policy(good.port))
     # Assert
     assert "header" in message
+
+
+def test_replacing_the_value_without_a_policy_keeps_it_use_only(ge, blind):
+    # Arrange: a rotation that forgets --policy
+    engine, channel, *_ = blind
+    store(ge, engine, NAME, b"dummy-token-rotated-0000", None)
+    approve(engine, channel, NAME)
+    # Act
+    message = message_of(engine.read, NAME, CALLER)
+    # Assert
+    assert "use-only" in message

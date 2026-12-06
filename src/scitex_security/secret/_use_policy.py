@@ -17,7 +17,7 @@ named, configured way to use one credential.
 ::
 
     release: never            # never (use only) | grant (read-granted allowed)
-    http:                     # key-injecting proxy (``secret http``)
+    http:                     # key-injecting proxy (``secret send-http``)
       upstream: https://api.example.com/client/v4
       header: "Authorization: Bearer {secret}"
       allow: ["GET /zones/*", "PATCH /zones/*/dns_records/*"]

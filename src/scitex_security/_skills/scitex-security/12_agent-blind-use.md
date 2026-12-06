@@ -1,7 +1,7 @@
 ---
 description: |
   [TOPIC] Agent-blind credential use: the keeper uses a secret, the agent never receives it
-  [DETAILS] Storing a use-only restricted secret with its use policy (`secret encrypt --restricted --policy FILE`): an HTTP API key behind the key-injecting proxy (`secret http`, `secret serve-proxy`, upstream + allow-list) or an SSH CA behind short-lived certificates (`secret ssh`, `secret ssh-certify`, principals + validity); what the approval mail says; keeper settings; reading the audit log; what is and is not protected.
+  [DETAILS] Storing a use-only restricted secret with its use policy (`secret encrypt --restricted --policy FILE`): an HTTP API key behind the key-injecting proxy (`secret send-http`, `secret serve-proxy`, upstream + allow-list) or an SSH CA behind short-lived certificates (`secret run-ssh`, `secret sign-ssh-key`, principals + validity); what the approval mail says; keeper settings; reading the audit log; what is and is not protected.
 tags: [scitex-security-agent-blind-use]
 ---
 
@@ -94,11 +94,11 @@ The "allowed use" line comes from the stored policy, not from the agent.
 
 ```bash
 scitex-security secret request cf-dns --reason "update the staging A record" --ttl 30m
-scitex-security secret http cf-dns GET '/zones?name=example.org'
-scitex-security secret http cf-dns PATCH /zones/Z1/dns_records/R1 -H 'Content-Type: application/json' --data-file rec.json
+scitex-security secret send-http cf-dns GET '/zones?name=example.org'
+scitex-security secret send-http cf-dns PATCH /zones/Z1/dns_records/R1 -H 'Content-Type: application/json' --data-file rec.json
 scitex-security secret serve-proxy cf-dns --port 8787 &     # SDK base URL; dummy API key
-scitex-security secret ssh deploy-staging -- deploy@staging.example.org uptime
-scitex-security secret ssh-certify deploy-staging ~/.ssh/tmp.pub > ~/.ssh/tmp-cert.pub
+scitex-security secret run-ssh deploy-staging -- deploy@staging.example.org uptime
+scitex-security secret sign-ssh-key deploy-staging ~/.ssh/tmp.pub > ~/.ssh/tmp-cert.pub
 ```
 
 ```python

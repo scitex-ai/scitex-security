@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # File: src/scitex_security/secret/_use_cli.py
 
-"""``scitex-security secret {http,ssh,ssh-certify,serve-proxy}``: use a
+"""``scitex-security secret {send-http,run-ssh,sign-ssh-key,serve-proxy}``: use a
 restricted secret through the keeper without receiving it.
 
 Same contract as the rest of ``secret``: stdout is the payload (a response
@@ -34,7 +34,7 @@ def _fail(exc: Exception) -> None:
 
 
 # ---------------------------------------------------------------------- http
-@click.command("http")
+@click.command("send-http")
 @click.argument("name")
 @click.argument("method")
 @click.argument("path")
@@ -71,8 +71,8 @@ def http_cmd(
     \b
     Example:
       $ scitex-security secret request cf-dns --reason "update the staging record" --ttl 30m
-      $ scitex-security secret http cf-dns GET '/zones?name=example.org'
-      $ scitex-security secret http cf-dns PATCH /zones/Z1/dns_records/R1 \\
+      $ scitex-security secret send-http cf-dns GET '/zones?name=example.org'
+      $ scitex-security secret send-http cf-dns PATCH /zones/Z1/dns_records/R1 \\
             -H 'Content-Type: application/json' --data-file record.json
     """
     from ._use_client import http
@@ -111,7 +111,7 @@ def http_cmd(
 
 # ----------------------------------------------------------------------- ssh
 @click.command(
-    "ssh",
+    "run-ssh",
     context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False},
 )
 @click.argument("name")
@@ -126,7 +126,7 @@ def ssh_cmd(name, ssh_args, agent) -> None:
 
     \b
     Example:
-      $ scitex-security secret ssh deploy-staging -- deploy@staging.example.org uptime
+      $ scitex-security secret run-ssh deploy-staging -- deploy@staging.example.org uptime
     """
     from ._use_client import ssh
 
@@ -140,7 +140,7 @@ def ssh_cmd(name, ssh_args, agent) -> None:
     sys.exit(done.returncode)
 
 
-@click.command("ssh-certify")
+@click.command("sign-ssh-key")
 @click.argument("name")
 @click.argument("public_key", type=click.Path(exists=True, dir_okay=False))
 @click.option("--agent", default=None, help=_AGENT_HELP)
@@ -152,7 +152,7 @@ def ssh_certify_cmd(name, public_key, agent) -> None:
 
     \b
     Example:
-      $ scitex-security secret ssh-certify deploy-staging ~/.ssh/tmp_ed25519.pub > ~/.ssh/tmp_ed25519-cert.pub
+      $ scitex-security secret sign-ssh-key deploy-staging ~/.ssh/tmp_ed25519.pub > ~/.ssh/tmp_ed25519-cert.pub
     """
     from ._use_client import ssh_certificate
 
