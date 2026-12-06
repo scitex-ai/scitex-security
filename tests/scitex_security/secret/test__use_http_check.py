@@ -154,3 +154,19 @@ def test_keeper_headers_named_in_pass_headers_are_still_never_passed():
     allowed = allowed_request_headers(use)
     # Assert
     assert allowed & {"authorization", "host", "transfer-encoding", "x-key"} == set()
+
+
+@pytest.mark.parametrize(
+    "path,reason",
+    [
+        ("/zones/a;b", "(no ;)"),  # the character check, before any decoding
+        ("/zones/a%252e", "an encoded % is not allowed"),
+        ("/zones/a%3bb", "no encoded"),  # the check after decoding
+    ],
+)
+def test_each_path_check_refuses_on_its_own(path, reason):
+    # Arrange
+    # Act
+    exc = refusal(canonical_path, path)
+    # Assert
+    assert reason in exc.message

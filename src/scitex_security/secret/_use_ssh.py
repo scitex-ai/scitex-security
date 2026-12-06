@@ -121,10 +121,14 @@ def sweep_stale_agents(older_than_s: float = 120.0) -> int:
 
 
 def _agent_argv(sock: Path) -> list:
-    """ssh-agent, killed by the kernel if the keeper dies (``setpriv``)."""
-    argv = [_tool("ssh-agent"), "-D", "-a", str(sock)]
-    setpriv = shutil.which("setpriv")
-    return [setpriv, "--pdeathsig", "KILL", *argv] if setpriv else argv
+    """ssh-agent in command mode, watching ``cat`` on a pipe the keeper holds.
+
+    If the keeper dies the pipe closes, ``cat`` exits and ssh-agent (which
+    checks its command) exits too. A parent-death signal would not do: the
+    kernel clears it when it starts ssh-agent, which is set-gid on many
+    systems.
+    """
+    return [_tool("ssh-agent"), "-a", str(sock), _tool("cat")]
 
 
 @contextlib.contextmanager
@@ -135,7 +139,7 @@ def _agent_holding(key: bytes) -> Iterator[dict]:
     sock = work / "a"
     agent = subprocess.Popen(
         _agent_argv(sock),
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE,  # held open while the keeper lives
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
@@ -162,6 +166,10 @@ def _agent_holding(key: bytes) -> Iterator[dict]:
             raise SecretError("the stored CA key is not a usable OpenSSH private key")
         yield env
     finally:
+        try:
+            agent.stdin.close()
+        except OSError:
+            pass
         try:
             os.killpg(agent.pid, signal.SIGTERM)
         except OSError:

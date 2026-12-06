@@ -137,3 +137,20 @@ def test_a_failure_that_is_not_a_refusal_is_still_audited(ge, upstreams):
         "use-failed",
         "TypeError",
     )
+
+
+def test_a_use_that_hangs_resolving_ends_at_the_deadline(ge, upstreams):
+    # Arrange: a resolver that never answers in time
+    ca, good, *_ = upstreams
+    engine, channel, _ = keeper_engine(ge, ca, http_timeout_s=2)
+    store(ge, engine, NAME, TOKEN, http_policy(good.port))
+    approve(engine, channel, NAME)
+    engine.resolve = lambda *_: time.sleep(30)
+    started = time.monotonic()
+    # Act
+    exc = refusal(op, engine, NAME, "http.forward", method="GET", path="/zones/z1")
+    # Assert
+    assert ("took too long" in exc.message, time.monotonic() - started < 6) == (
+        True,
+        True,
+    )

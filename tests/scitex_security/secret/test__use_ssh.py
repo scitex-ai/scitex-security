@@ -376,7 +376,7 @@ def test_the_private_agent_dies_with_a_killed_keeper(ge):
     # Act
     holder.send_signal(signal.SIGKILL)
     holder.wait(timeout=10)
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30  # ssh-agent checks its command every 10 s
     alive = True
     while alive and time.monotonic() < deadline:
         alive = (
