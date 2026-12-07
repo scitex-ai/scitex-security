@@ -232,7 +232,7 @@ def test_another_protocol_version_is_refused(keeper):
     answer = json.loads(conn.makefile("rb").readline())
     conn.close()
     # Assert
-    assert (answer["ok"], "protocol 1" in answer["error"]) == (False, True)
+    assert (answer["ok"], "protocol 2" in answer["error"]) == (False, True)
 
 
 def test_garbage_on_the_socket_does_not_stop_the_keeper(keeper):
@@ -306,3 +306,100 @@ def test_mail_plus_authenticator_approves_through_the_real_keeper(ge, start_keep
     got = keeper.agent("read-granted", "tmp-token")
     # Assert
     assert (forged, real, got.stdout) == ("pending", "approved", SECRET)
+
+
+def test_the_keeper_cannot_dump_core_or_be_read_by_its_own_user(keeper):
+    # Arrange: the keeper process holds decrypted values while it works
+    pid = keeper.proc.pid
+    # Act
+    limits = Path(f"/proc/{pid}/limits").read_text()
+    core = next(ln for ln in limits.splitlines() if ln.startswith("Max core file size"))
+    environ_owner = os.stat(f"/proc/{pid}/environ").st_uid
+    # Assert: core size 0; a non-dumpable process's /proc files belong to root
+    assert (core.split()[4:6], environ_owner) == (["0", "0"], 0)
+
+
+def test_a_user_may_hold_only_a_few_client_connections():
+    # Arrange
+    from scitex_security.secret._grant_broker import Admission
+
+    admission = Admission(
+        admin_uids={0}, relay_uids=(), total=16, per_user=4, reserved=4
+    )
+    # Act
+    tickets = [admission.admit(1000) for _ in range(5)]
+    # Assert
+    assert [t is not None for t in tickets] == [True, True, True, True, False]
+
+
+def test_administrators_keep_their_own_slots_when_clients_fill_up():
+    # Arrange
+    from scitex_security.secret._grant_broker import Admission
+
+    admission = Admission(
+        admin_uids={0}, relay_uids=(), total=4, per_user=4, reserved=2
+    )
+    for _ in range(4):
+        admission.admit(1000)
+    # Act
+    client, operator = admission.admit(1001), admission.admit(0)
+    # Assert
+    assert (client, operator) == (None, ("admin", 0))
+
+
+def test_a_client_that_sends_nothing_is_dropped_quickly():
+    # Arrange
+    from scitex_security.secret import SecretError
+    from scitex_security.secret._grant_broker import _read_line
+
+    a, b = socket.socketpair()
+    started = time.monotonic()
+    # Act
+    try:
+        _read_line(a, 1024, 15.0, first_within=0.5)
+        raised = False
+    except SecretError:
+        raised = True
+    finally:
+        a.close()
+        b.close()
+    # Assert
+    assert (raised, time.monotonic() - started < 3) == (True, True)
+
+
+def _can_run_as_nobody() -> bool:
+    if shutil.which("sudo") is None:
+        return False
+    probe = ["sudo", "-n", "-u", "nobody", "/usr/bin/python3", "-c", "pass"]
+    return subprocess.run(probe, capture_output=True, timeout=20).returncode == 0
+
+
+@pytest.mark.skipif(
+    not _can_run_as_nobody(), reason="cannot run as another user (sudo -n)"
+)
+def test_idle_connections_of_another_user_cannot_lock_the_operator_out(keeper):
+    # Arrange: another Unix user opens 16 connections and sends nothing
+    os.chmod(keeper.sockdir, 0o711)
+    os.chmod(keeper.sock, 0o666)
+    code = (
+        "import socket,time\nheld=[]\n"
+        "for _ in range(16):\n"
+        "    s=socket.socket(socket.AF_UNIX)\n"
+        f"    s.connect({str(keeper.sock)!r})\n"
+        "    held.append(s)\n"
+        "print('holding',flush=True)\ntime.sleep(10)\n"
+    )
+    holder = subprocess.Popen(
+        ["sudo", "-n", "-u", "nobody", "/usr/bin/python3", "-I", "-c", code],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        cwd="/",
+    )
+    holder.stdout.readline()
+    started = time.monotonic()
+    # Act
+    status = keeper.agent("grant-status")
+    waited = time.monotonic() - started
+    holder.wait(timeout=60)
+    # Assert
+    assert (status.returncode, waited < 5) == (0, True)

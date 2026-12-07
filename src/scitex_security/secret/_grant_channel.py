@@ -84,6 +84,10 @@ class Ask:
     answer_within_s: int
     #: Names of the factors the answer must satisfy (``_grant_factor``).
     factors: tuple = ("code",)
+    #: What the grant permits, from the secret's use policy ('' = release).
+    use: str = ""
+    #: Whether an approval lets the agent receive the value itself.
+    releasable: bool = True
 
 
 @dataclass(frozen=True)
@@ -101,6 +105,21 @@ class ApprovalChannel(Protocol):
     def ask(self, ask: Ask) -> None: ...
 
     def replies(self, since: float) -> List[Reply]: ...
+
+
+def question_text(ask: Ask, stem: str, ttl: str) -> str:
+    """The first line says truthfully whether the value is released."""
+    if ask.use and not ask.releasable:
+        return (
+            f"USE ONLY: let agent {ask.agent} use secret '{stem}' for {ttl}? "
+            "The value is never released to it."
+        )
+    if ask.use:
+        return (
+            f"RELEASE secret '{stem}' to agent {ask.agent} for {ttl}? The agent "
+            "receives the value (and may also use it through the keeper)."
+        )
+    return f"Release secret '{stem}' to agent {ask.agent} for {ttl}?"
 
 
 def notice_data(ask: Ask) -> dict:
@@ -125,7 +144,7 @@ def notice_data(ask: Ask) -> dict:
         "title": f"secret {stem} for {ask.agent}, {ttl}?",
         "questions": [
             {
-                "text": f"Release secret '{stem}' to agent {ask.agent} for {ttl}?",
+                "text": question_text(ask, stem, ttl),
                 "options": [
                     approve,
                     'deny: reply "NO", or do not answer',
@@ -134,6 +153,11 @@ def notice_data(ask: Ask) -> dict:
             }
         ],
         "running": [
+            *(
+                [f"allowed use (set when the secret was stored): {ask.use}"]
+                if ask.use
+                else []
+            ),
             f"reason given by the agent: {ask.reason}",
             f"asked from {ask.host}; unanswered requests lapse after "
             f"{format_ttl(ask.answer_within_s)}; approve only if you expected this",

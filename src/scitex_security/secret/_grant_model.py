@@ -209,6 +209,13 @@ class GrantSettings:
     factors: tuple = ("code", "totp")  # what an answer must prove
     totp_max_age_s: int = 300
     relay: tuple = ()  # command that reaches a keeper on another host
+    # agent-blind use (``_grant_use``), keeper side
+    upstream_ca_file: Optional[Path] = None  # trust only this CA bundle
+    upstream_private_ok: tuple = ()  # CIDRs an HTTP upstream may resolve to
+    http_max_request_bytes: int = 1024 * 1024
+    http_max_response_bytes: int = 4 * 1024 * 1024
+    http_timeout_s: int = 20
+    max_concurrent_uses: int = 4  # uses running at once, keeper-wide
 
     @classmethod
     def load(
@@ -239,6 +246,7 @@ class GrantSettings:
                 ) from None
 
         relay = env.get(ENV_RELAY) or sec.get("relay") or ()
+        ca_file = sec.get("upstream_ca_file")
         sock = env.get(ENV_SOCKET) or sec.get("socket")
         options = sec.get("channel_options") or {}
         if not isinstance(options, dict):
@@ -273,6 +281,12 @@ class GrantSettings:
             relay=tuple(shlex.split(relay))
             if isinstance(relay, str)
             else _globs(relay),
+            upstream_ca_file=Path(str(ca_file)).expanduser() if ca_file else None,
+            upstream_private_ok=_globs(sec.get("upstream_private_ok")),
+            http_max_request_bytes=count("http_max_request_bytes", 1024 * 1024),
+            http_max_response_bytes=count("http_max_response_bytes", 4 * 1024 * 1024),
+            http_timeout_s=parse_ttl(sec.get("http_timeout", "20s")),
+            max_concurrent_uses=count("max_concurrent_uses", 4),
         )
 
     def requestable(self, name: str) -> bool:
@@ -341,6 +355,14 @@ class Grant:
     reads: int = 0
     client: str = ""
     ciphertext_sha256: str = ""
+    #: SHA-256 of the use policy file at request time ('' = none).
+    policy_sha256: str = ""
+    #: What the operator was told the grant permits (the policy, in words).
+    use: str = ""
+    #: Agent-blind uses made with this grant.
+    uses: int = 0
+    #: Serials of the SSH certificates issued under it (for a revocation list).
+    serials: List[int] = field(default_factory=list)
 
     def same_principal(self, caller: Caller) -> bool:
         """Asked through the same transport identity (relay client, or Unix
@@ -376,6 +398,8 @@ class Grant:
             "seconds_left": left,
             "close_reason": self.close_reason,
             "reads": self.reads,
+            "use": self.use,
+            "uses": self.uses,
         }
 
 

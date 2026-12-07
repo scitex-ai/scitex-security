@@ -173,3 +173,34 @@ def test_an_administrator_sees_and_revokes_everything(stored):
     closed = dispatch(engine, "revoke", {"all": True}, CALLER, admin=True)
     # Assert
     assert (len(seen["grants"]), len(closed["grants"]), engine.status()) == (2, 2, [])
+
+
+def test_storing_a_retired_name_again_keeps_its_use_policy(stored):
+    # Arrange: a use-only secret is retired, then stored again without a policy
+    from _use_fixtures import store
+
+    engine = stored.engine(FakeChannel())
+    policy = {"http": {"upstream": "https://api.example.org", "allow": ["GET /zones"]}}
+    store(stored, engine, "tmp-api", b"dummy-token-0123456789", policy)
+    dispatch(engine, "retire", {"name": "tmp-api"}, CALLER, admin=True)
+    # Act
+    again = store(stored, engine, "tmp-api", b"dummy-token-9876543210", None)
+    # Assert
+    assert again["release"] == "never"
+
+
+def test_cleaning_up_retired_files_does_not_make_a_name_releasable(stored):
+    # Arrange: retire a use-only secret, then remove everything under .retired/
+    import shutil
+
+    from _use_fixtures import store
+
+    engine = stored.engine(FakeChannel())
+    policy = {"http": {"upstream": "https://api.example.org", "allow": ["GET /zones"]}}
+    store(stored, engine, "tmp-api", b"dummy-token-0123456789", policy)
+    dispatch(engine, "retire", {"name": "tmp-api"}, CALLER, admin=True)
+    shutil.rmtree(stored.store / ".retired")
+    # Act
+    again = store(stored, engine, "tmp-api", b"dummy-token-9876543210", None)
+    # Assert
+    assert again["release"] == "never"

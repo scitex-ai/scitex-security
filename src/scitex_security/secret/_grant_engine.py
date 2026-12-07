@@ -63,6 +63,7 @@ from ._grant_model import (
     secret_name,
 )
 from ._grant_settle import settle_reply
+from ._use_policy import load_policy
 
 
 class GrantEngine:
@@ -177,6 +178,10 @@ class GrantEngine:
                 raise self._refuse(
                     now, caller, name, f"no restricted secret named '{name}'"
                 )
+            try:
+                policy, policy_digest = load_policy(self.settings.store, name)
+            except SecretError as exc:
+                raise self._refuse(now, caller, name, exc.message)
             mine = [g for g in grants if g.same_principal(caller)]
             dup = [g for g in live(mine) if g.agent == caller.agent and g.name == name]
             if dup:
@@ -245,6 +250,8 @@ class GrantEngine:
                 ask_deadline=now + self.settings.approval_window_s,
                 client=caller.client,
                 ciphertext_sha256=self._digest(name),
+                policy_sha256=policy_digest,
+                use=policy.describe(),
             )
             self.state.save(grant)
             self.state.audit(
@@ -256,6 +263,7 @@ class GrantEngine:
                 ttl=format_ttl(ttl_s),
                 client=caller.client or None,
                 sha256=grant.ciphertext_sha256,
+                policy_sha256=policy_digest or None,
             )
             try:
                 self.channel.ask(
@@ -270,6 +278,8 @@ class GrantEngine:
                         code=code,
                         answer_within_s=self.settings.approval_window_s,
                         factors=tuple(f.name for f in self.factors),
+                        use=grant.use,
+                        releasable=policy.releasable,
                     )
                 )
             except Exception as exc:  # a plug-in may raise anything
@@ -341,6 +351,27 @@ class GrantEngine:
             now = self.clock()
             grants = self.state.load_all()
             self._sweep(grants, now)
+            try:
+                policy, policy_digest = load_policy(self.settings.store, name)
+            except SecretError as exc:
+                self.state.audit(
+                    "read-refused", now, caller=caller, name=name, reason=exc.message
+                )
+                raise
+            if not policy.releasable:
+                # Enforced here, on the keeper, whatever the client is.
+                why = "use only: this secret is never released"
+                self.state.audit(
+                    "read-refused", now, caller=caller, name=name, reason=why
+                )
+                stem = name[:-4]
+                raise SecretError(
+                    f"'{stem}' is use-only: the keeper never releases it",
+                    [
+                        f"  use it through the keeper:  scitex-security secret exec-http "
+                        f"{stem} GET /path   (or: secret login-ssh {stem} -- user@host)"
+                    ],
+                )
             mine = [g for g in grants if g.name == name and g.belongs_to(caller)]
             grant = next((g for g in mine if g.state == APPROVED), None)
             if grant is None:
@@ -370,9 +401,10 @@ class GrantEngine:
                     reason="the secret is no longer in the store",
                 )
                 raise SecretError(f"restricted secret '{name}' is not in the store")
-            if grant.ciphertext_sha256 and grant.ciphertext_sha256 != self._digest(
-                name
-            ):
+            if (
+                grant.ciphertext_sha256
+                and grant.ciphertext_sha256 != self._digest(name)
+            ) or grant.policy_sha256 != policy_digest:
                 # What the operator approved is no longer what is stored.
                 self._close(
                     grant, REVOKED, "the stored secret changed after the request", now

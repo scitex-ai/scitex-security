@@ -86,6 +86,11 @@ TEXT = {
     "en": {
         "title": "secret {name} for {agent}, {ttl}?",
         "question": "Release secret '{name}' to agent {agent} for {ttl}?",
+        "question_use": "USE ONLY: let agent {agent} use secret '{name}' for "
+        "{ttl}? The value is never released to it.",
+        "question_both": "RELEASE secret '{name}' to agent {agent} for {ttl}? "
+        "The agent receives the value (and may also use it through the keeper).",
+        "use": "allowed use (set when the secret was stored): {use}",
         "approve": 'approve: reply "OK {code}" on the first line',
         "approve_totp": 'approve: reply "OK {code} 123456" on the first line '
         "(123456 = the code your authenticator app shows now)",
@@ -98,6 +103,11 @@ TEXT = {
     "ja": {
         "title": "秘密 {name} を {agent} に {ttl} 貸し出しますか",
         "question": "秘密「{name}」を {agent} に {ttl} 貸し出しますか？",
+        "question_use": "使用のみ: 秘密「{name}」を {agent} に {ttl} 使わせますか？"
+        "値そのものは渡しません。",
+        "question_both": "貸し出し: 秘密「{name}」を {agent} に {ttl} 渡しますか？"
+        "エージェントは値そのものを受け取ります（キーパー経由の使用も可）。",
+        "use": "許される使い方（保管時に設定）: {use}",
         "approve": "承認: 返信の1行目に「OK {code}」と書く",
         "approve_totp": "承認: 返信の1行目に「OK {code} 123456」と書く"
         "（123456 は認証アプリに今表示されている6桁）",
@@ -133,6 +143,12 @@ def _server(options: Mapping, key: str, port: int) -> "tuple[str, int, str]":
     return host, int(section.get("port") or port), security
 
 
+def _question_key(ask: Ask, fields: dict) -> str:
+    if not fields["use"]:
+        return "question"
+    return "question_both" if getattr(ask, "releasable", True) else "question_use"
+
+
 def compose(ask: Ask, language: str) -> "tuple[str, str]":
     """(title, body) of the question, in the layout of an operator notice:
     one numbered question, two options, the recommendation "deny"."""
@@ -152,15 +168,17 @@ def compose(ask: Ask, language: str) -> "tuple[str, str]":
         "reason": ask.reason,
         "host": ask.host,
         "window": span(ask.answer_within_s),
+        "use": getattr(ask, "use", ""),
     }
     approve = words["approve_totp" if "totp" in ask.factors else "approve"]
     lines = [
         "■ NEEDS YOU",
-        "1. " + words["question"].format(**fields),
+        "1. " + words[_question_key(ask, fields)].format(**fields),
         "   A) " + approve.format(**fields),
         "   B) " + words["deny"],
         "   " + words["recommend"],
         "",
+        *([words["use"].format(**fields)] if fields["use"] else []),
         words["reason"].format(**fields),
         words["where"].format(**fields),
         "",

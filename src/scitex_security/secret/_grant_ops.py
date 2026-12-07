@@ -11,12 +11,17 @@ keeper host, or anyone coming through the relay) may:
 ``status``    see its own grants
 ``read``      read a secret it holds an approved grant for
 ``revoke``    close its own grants
+``http.forward``  send one HTTP request with the secret added by the keeper
+``ssh.certify``   get a short-lived SSH certificate signed by the secret (a CA)
+
+(the last two need an approved grant too, and never return the secret;
+see ``_grant_use``)
 
 An **administrator** (the operator, on the keeper host itself: the keeper's
 own account, root, and accounts listed in ``secret_grants.admin_users``)
 may also see and revoke everyone's grants and:
 
-``put``       store or replace a restricted secret
+``put``       store or replace a restricted secret, with its use policy
 ``retire``    take one out of use
 
 Storing is an administrator's act because whoever chooses the ciphertext
@@ -40,10 +45,20 @@ from typing import List
 from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_engine import GrantEngine
 from ._grant_model import Caller, secret_name
+from ._grant_use import USE_OPS, use
+from ._use_policy import (
+    POLICY_SUFFIX,
+    encode_policy,
+    load_policy,
+    parse_policy,
+    policy_path,
+)
 
-CLIENT_OPS = ("request", "status", "read", "revoke")
-ADMIN_OPS = ("put", "retire")
+CLIENT_OPS = ("request", "status", "read", "revoke") + USE_OPS
+ADMIN_OPS = ("put", "retire", "ssh.krl")
 RETIRED_SUBDIR = ".retired"
+#: The last policy stored for each name; retire and cleanup leave it.
+HISTORY_SUBDIR = ".policy-history"
 OPERATOR_ONLY = "this operation is for the operator, on the keeper host itself"
 
 
@@ -103,6 +118,7 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
     from ._gpg import decrypt_bytes
 
     name = secret_name(str(payload.get("name") or ""))
+    policy = parse_policy(payload.get("policy"))
     try:
         blob = base64.b64decode(str(payload.get("ciphertext_b64") or ""), validate=True)
     except ValueError:
@@ -120,13 +136,22 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
                 f"restricted secret '{name}' already exists",
                 ["  replace it deliberately:  ... encrypt --restricted --replace"],
             )
+        if payload.get("policy") is None:
+            # Replacing the value (a rotation), or storing again a name that
+            # was retired, keeps the last use policy: forgetting --policy must
+            # not turn a use-only secret into a releasable one. To change or
+            # drop it, pass a policy (e.g. {release: grant}).
+            if target.exists():
+                policy, _ = load_policy(store, name)
+            else:
+                policy = _retired_policy(store, name) or policy
         old_umask = os.umask(0o077)
         work = Path(tempfile.mkdtemp(prefix=".incoming.", dir=str(store)))
         try:
             (work / name).write_bytes(blob)
             check_recipients(work / name, engine.settings)
             try:
-                decrypt_bytes(work / name, MAX_SECRET_BYTES)
+                plain = decrypt_bytes(work / name, MAX_SECRET_BYTES)
             except SecretError:
                 raise SecretError(
                     f"put: the keeper cannot open this ciphertext for '{name}'",
@@ -135,6 +160,18 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
                         "scitex-security secret encrypt --restricted -t NAME.gpg"
                     ],
                 ) from None
+            extra = _check_use(policy, plain)
+            del plain
+            sidecar = policy_path(store, name)
+            if policy.http or policy.ssh_cert or policy.release != "grant":
+                (work / "policy").write_bytes(encode_policy(policy))
+                os.replace(work / "policy", sidecar)
+            else:
+                sidecar.unlink(missing_ok=True)
+            history = _history_path(store, name)
+            history.parent.mkdir(exist_ok=True, mode=0o700)
+            (work / "history").write_bytes(encode_policy(policy))
+            os.replace(work / "history", history)
             os.replace(work / name, target)
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -147,10 +184,80 @@ def _put(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
             name=name,
             sha256=digest,
             replaced=bool(payload.get("replace")) or None,
+            use=policy.describe() or None,
         )
     # A grant asked for the old content must not release the new one.
     closed = engine.revoke(name, caller)
-    return {"name": name, "sha256": digest, "revoked": [g.id for g in closed]}
+    out = {"name": name, "sha256": digest, "revoked": [g.id for g in closed]}
+    out.update(use=policy.describe(), release=policy.release, **extra)
+    return out
+
+
+def _check_use(policy, plain: bytes) -> dict:
+    """Prove now that a declared use can work with this value, so a bad
+    store is found by the administrator, not by an approved agent."""
+    if policy.http is not None:
+        from ._use_http import token_of
+
+        token_of(plain)
+        return {}
+    if policy.ssh_cert is not None:
+        from ._use_ssh import ca_public_key
+
+        return {"ca_public_key": ca_public_key(plain)}
+    return {}
+
+
+def _history_path(store: Path, name: str) -> Path:
+    return store / HISTORY_SUBDIR / (name + POLICY_SUFFIX)
+
+
+def _retired_policy(store: Path, name: str):
+    """The last policy stored under ``name`` (kept apart from .retired/, so
+    cleaning that up cannot make a use-only name releasable), or None."""
+    path = _history_path(store, name)
+    if not path.is_file():
+        return None
+    import json
+
+    try:
+        return parse_policy(json.loads(path.read_bytes()))
+    except (ValueError, SecretError):
+        raise SecretError(
+            f"the last use policy of '{name}' cannot be read; "
+            "store it again with an explicit --policy"
+        ) from None
+
+
+def _ssh_krl(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
+    """A revocation list of the certificates issued under revoked grants of
+    an SSH CA secret (operator, on the keeper)."""
+    from ._gpg import decrypt_bytes
+    from ._grant_model import REVOKED
+    from ._use_ssh import revocation_list
+
+    name = secret_name(str(payload.get("name") or ""))
+    policy, _ = load_policy(engine.settings.store, name)
+    if policy.ssh_cert is None:
+        raise SecretError(f"'{name[:-4]}' is not an SSH certificate authority")
+    with engine.state.locked():
+        now = engine.clock()
+        grants = engine.state.load_all()
+        engine._sweep(grants, now)
+        serials = sorted(
+            {
+                n
+                for g in grants
+                if g.name == name and g.state == REVOKED
+                for n in g.serials
+            }
+        )
+        key = decrypt_bytes(engine._ciphertext(name), MAX_SECRET_BYTES)
+        engine.state.audit(
+            "ssh-krl", now, caller=caller, name=name, serials=len(serials)
+        )
+    krl = revocation_list(key, serials)
+    return {"name": name, "serials": serials, "krl_b64": base64.b64encode(krl).decode()}
 
 
 def _retire(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
@@ -168,6 +275,9 @@ def _retire(engine: GrantEngine, payload: dict, caller: Caller) -> dict:
             "%Y%m%dT%H%M%SZ"
         )
         os.replace(target, aside / f"{name}.{stamp}")
+        sidecar = policy_path(engine.settings.store, name)
+        if sidecar.exists():
+            os.replace(sidecar, aside / f"{sidecar.name}.{stamp}")
         engine.state.audit("retired", now, caller=caller, name=name)
     return {"name": name, "revoked": [g.id for g in revoked]}
 
@@ -218,10 +328,15 @@ def dispatch(
                 own_only=not admin,
             ),
         )
+    elif op in USE_OPS:
+        _poll(engine, out)
+        out.update(use(engine, op, payload, caller))
     elif op == "put":
         out.update(_put(engine, payload, caller))
     elif op == "retire":
         out.update(_retire(engine, payload, caller))
+    elif op == "ssh.krl":
+        out.update(_ssh_krl(engine, payload, caller))
     else:
         raise SecretError(f"unknown operation '{op}'", code=2)
     return out

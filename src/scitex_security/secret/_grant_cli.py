@@ -87,13 +87,27 @@ def store_restricted(
     allow_loose_perms: bool = False,
     replace: bool = False,
     agent: Optional[str] = None,
+    policy_file: Optional[str] = None,
 ) -> str:
     """Encrypt to the keeper's key only and hand the ciphertext to the keeper.
 
     The plaintext is encrypted here, in a private temp dir, to the keys in
     the restricted recipient directory; only the ciphertext travels.
+    ``policy_file`` (YAML or JSON) declares the secret's use policy
+    (``_use_policy``); the keeper checks it again and keeps it.
     """
     from ._encrypt import encrypt
+    from ._use_policy import parse_policy
+
+    policy = None
+    if policy_file:
+        import yaml
+
+        try:
+            policy = yaml.safe_load(Path(policy_file).read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            raise SecretError(f"--policy: not YAML/JSON ({type(exc).__name__})")
+        parse_policy(policy)  # fail here, before anything is encrypted
 
     settings = GrantSettings.load()
     if settings.recipient_fingerprints:
@@ -122,7 +136,18 @@ def store_restricted(
         name=target,
         ciphertext_b64=base64.b64encode(blob).decode("ascii"),
         replace=replace,
+        policy=policy,
     )
+    if stored.get("ca_public_key"):
+        say("CA public key (put it in each target's TrustedUserCAKeys):")
+        _STDOUT.emit(stored["ca_public_key"])
+    if stored.get("use"):
+        how = (
+            "never released, only used through the keeper"
+            if stored.get("release") == "never"
+            else "used through the keeper, or released through a grant"
+        )
+        return f"stored restricted secret {stored['name']} ({how}): {stored['use']}"
     return (
         f"stored restricted secret {stored['name']} "
         f"({result.n_recipients} keeper key(s), opened by the keeper; "
@@ -412,8 +437,10 @@ def register(group: click.Group) -> None:
     ):
         group.add_command(command)
     from ._grant_keeper_cli import register as register_keeper
+    from ._use_cli import register as register_use
 
     register_keeper(group)
+    register_use(group)
 
 
 __all__ = ["keeper", "register", "store_restricted"]

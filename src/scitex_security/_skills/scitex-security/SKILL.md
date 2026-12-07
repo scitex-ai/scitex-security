@@ -41,6 +41,8 @@ signatures.
 - [09_password-store.md](09_password-store.md) — `secret encrypt/decrypt/list/list-recipients`: GPG store to every host, byte-exact stdout contract
 - [10_secret-grants.md](10_secret-grants.md) — just-in-time grants: restricted secrets, `secret request/grant-status/read-granted/revoke`, the keeper, approval channels, audit
 - [11_secret-grant-keeper.md](11_secret-grant-keeper.md) — running the grant keeper: `serve-grants`, the `relay-grants --client` forced command, roles, the `mail` and `command` approval channels
+- [12_agent-blind-use.md](12_agent-blind-use.md) — agent-blind use: use-only secrets with a use policy; `secret exec-http` / `serve-proxy` (key-injecting proxy) and `secret login-ssh` / `sign-ssh-key` (SSH CA certificates); approval text, keeper settings, audit
+- [13_agent-blind-ssh.md](13_agent-blind-ssh.md) — agent-blind SSH: storing a CA (`ssh_cert`: principals, validity, force_command), target sshd setup, revocation list (`secret fetch-ssh-krl`)
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables

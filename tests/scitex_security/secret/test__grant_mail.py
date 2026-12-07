@@ -586,3 +586,35 @@ def test_check_fails_on_a_wrong_password(mail):
     message = refusal_text(channel.check)
     # Assert
     assert message == "mail channel: SMTP login failed (SMTPAuthenticationError)"
+
+
+@pytest.mark.parametrize(
+    "use,releasable,first",
+    [
+        ("HTTPS to https://a.example only: GET /x", False, "使用のみ"),
+        ("HTTPS to https://a.example only: GET /x", True, "貸し出し"),
+    ],
+)
+def test_the_japanese_mail_says_whether_the_value_is_released(use, releasable, first):
+    # Arrange
+    from dataclasses import replace
+
+    from scitex_security.secret._grant_channel import Ask
+    from scitex_security.secret._grant_mail import compose
+
+    ask = Ask(
+        grant_id="g-20260101000000-0a0b0c0d",
+        event_id="secret-grant:g-20260101000000-0a0b0c0d",
+        name="tmp-token.gpg",
+        agent="agent-a",
+        host="dummy-host",
+        reason="update the dummy record",
+        ttl_s=1800,
+        code="K7Q2M9XD",
+        answer_within_s=1800,
+    )
+    ask = replace(ask, use=use, releasable=releasable)
+    # Act
+    line = compose(ask, "ja")[1].splitlines()[1]
+    # Assert
+    assert line.startswith("1. " + first)
