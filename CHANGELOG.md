@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
 ### Added (0.7.0: agent-blind use; protocol 2)
 
 - Use policies for restricted secrets (`secret encrypt --restricted --policy FILE`): declared by the administrator, checked and kept by the keeper, quoted in the approval question, pinned by SHA-256 in each grant. A secret with a declared use is use-only by default: the keeper refuses to release it. Replacing a value without `--policy` keeps its policy. Secrets without a policy behave as before.
@@ -18,6 +20,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Second review round, design changes: a use returns by default only the status and allow-listed headers; the policy's `response` declares more (`json_fields` with listed plain fields, or `body`, which the question flags as "the agent sees the full reply"); a reply holding the credential or compressed data anywhere is refused whole, never redacted. `serve-proxy` serves a Unix socket in a 0700 directory checked by the kernel (`--tcp` needs a key header from a 0600 file; no key in URLs). With `force_command`, SSH extensions need `allow_extensions_with_command` and are listed in the question. The keeper keeps connections reserved for administrators, caps connections per user and drops clients that send nothing. Method-override headers and body fields are refused; IPv4-translated and multicast addresses refused; a re-stored name keeps its last policy even after retired files are cleaned up; the private ssh-agent is killed as soon as a signature returns.
 - **Downgrade warning**: a keeper older than this release ignores use policies and would release use-only secrets. Do not downgrade the keeper while use-only secrets are stored.
 - **Deployment note**: Agent-blind use is a trust boundary only when the keeper runs as a different uid than agents and agents cannot sudo/docker to it (e.g. a separate host); on a shared-uid host it prevents accidental exposure only.
+
+## [0.6.2] - 2026-12-07
 
 ### Fixed (0.6.2)
 
