@@ -135,6 +135,8 @@ Store: `$PW_DIR` (exclusive) or `~/.pw`; recipients:
 
 ### Just-in-time grants
 
+> **Deployment note.** Agent-blind use is a trust boundary only when the keeper runs as a different uid than agents and agents cannot sudo/docker to it (e.g. a separate host); on a shared-uid host it prevents accidental exposure only.
+
 A restricted secret is encrypted only to a keeper's key, not to the host
 keys. An agent asks for it with a reason and a duration, the operator
 approves by a verified reply carrying a one-time code, and the keeper
