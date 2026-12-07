@@ -7,10 +7,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
+### Fixed (0.6.2)
 
 - A command run from a directory the process cannot search (a service account below another user's mode-700 home, or a deleted cwd) no longer fails with `Permission denied: '<dir>/.git'`. The upward `.git` walks (config project scope, local-state project root, the keyring-in-checkout check) treat an unreadable directory as holding no `.git` and go on, so the user scope applies.
 - `secret enroll-totp` runs on a keeper whose config names its socket (`secret_grants.socket`). It is refused only on a client: a relay is configured, or a socket is configured with no approval `channel`.
+
+### Fixed (0.6.1)
+
+- `credentials approve` / `put` / `remove`: the new manifest generation carries the full UTC timestamp (`YYYYMMDDTHHMMSSZ-<local>-approve`, `YYYYMMDDTHHMMSSZ-remove-<n>`) instead of only the day, so a second approval (or removal) on the same UTC day no longer aborts with "the generation must change". Host-side checks only compare generations for inequality, and the installer's `history/<generation>/` name keeps the new form unchanged; hosts need no update first.
 
 ### Added (0.6.0)
 
