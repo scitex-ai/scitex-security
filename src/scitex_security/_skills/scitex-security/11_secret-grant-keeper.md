@@ -56,6 +56,14 @@ client name. Without these, `ssh -L` to the socket would let a client claim
 any name. Clients set `secret_grants.relay` (or
 `$SCITEX_SECURITY_GRANTS_RELAY`), for example `[ssh, -T, keeper-host]`.
 
+The client backs off from a keeper it cannot reach: a failed connection (no
+answer, ssh exit 255) is tried at most 3 times with jittered exponential
+delays, then later calls of that user wait out a doubling cool-down (30 s to
+15 min, in `<security root>/relay-backoff.json`) without connecting. Hosts
+behind one address share sshd's per-source penalties on the keeper host, so a
+retry loop on one host would otherwise lock all of them out. A refusal by the
+keeper is an answer: never retried, and it clears the cool-down.
+
 With neither a socket nor a relay configured the calling process is its own
 keeper and administrator. That is bookkeeping (ask, record, expire), not a
 barrier: the caller holds the key, and the authenticator secret with it.

@@ -170,7 +170,7 @@ def relay_cmd(socket_path, client, agent) -> None:
     Example:
       $ echo '{"v": 2, "op": "status", "agent": "a"}' | scitex-security secret relay-grants --socket PATH --client host-a
     """
-    from ._grant_broker import relay
+    from ._grant_client import relay
 
     try:
         path = socket_path or GrantSettings.load().socket

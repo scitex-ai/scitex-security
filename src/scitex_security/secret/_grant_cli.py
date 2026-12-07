@@ -51,16 +51,21 @@ def keeper(agent: Optional[str] = None) -> Callable[..., dict]:
     settings = GrantSettings.load()
     caller = Caller.from_process(agent)
     if settings.socket is not None:
-        from ._grant_broker import call
+        from ._grant_client import call
 
         return lambda op, **fields: call(
             settings.socket, dict(fields, op=op, agent=caller.agent)
         )
     if settings.relay:
-        from ._grant_broker import call_relay
+        from ._grant_client import call_relay
+        from ._relay_backoff import STATE_FILENAME
 
+        # Beside the grant state of this user (0700), shared by its agents.
+        backoff_file = settings.dir.parent / STATE_FILENAME
         return lambda op, **fields: call_relay(
-            settings.relay, dict(fields, op=op, agent=caller.agent)
+            settings.relay,
+            dict(fields, op=op, agent=caller.agent),
+            backoff_file=backoff_file,
         )
 
     def local(op: str, **fields) -> dict:

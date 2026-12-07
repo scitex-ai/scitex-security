@@ -118,24 +118,6 @@ class Admission:
 
 
 _CLIENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-#: What the relay passes on, per field. Everything else is dropped.
-_CLIENT_FIELDS = (
-    "op",
-    "agent",
-    "name",
-    "reason",
-    "ttl",
-    "target",
-    "all",
-    "dry_run",
-    # agent-blind use (protocol 2)
-    "method",
-    "path",
-    "query",
-    "headers",
-    "body_b64",
-    "public_key",
-)
 
 
 def version_refusal(request: Any, who: str) -> Optional[SecretError]:
@@ -429,165 +411,20 @@ def serve(
         path.unlink(missing_ok=True)
 
 
-# -------------------------------------------------------------------- client
-def _decode(raw: bytes) -> dict:
-    try:
-        answer = json.loads(raw)
-    except ValueError:
-        raise SecretError("the keeper sent an unreadable answer") from None
-    if not isinstance(answer, dict) or not answer.get("ok"):
-        answer = answer if isinstance(answer, dict) else {}
-        error = str(answer.get("error") or "the keeper refused")
-        notes = list(answer.get("notes") or [])
-        if error.startswith("unsupported request") and not notes:
-            # An older keeper or relay: it cannot know what this client needs.
-            notes = [
-                f"  this client speaks protocol {PROTOCOL_VERSION}; update "
-                f"scitex-security on the keeper to {PROTOCOL_SINCE} or later"
-            ]
-        raise SecretError(error, notes, int(answer.get("code") or 1))
-    return answer
+def __getattr__(name: str):
+    # The client half moved to ``_grant_client``; old imports keep working.
+    if name in ("call", "call_relay", "relay"):
+        from . import _grant_client
 
-
-def _exchange(socket_path, line: bytes, timeout: float) -> bytes:
-    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        conn.settimeout(timeout)
-        try:
-            conn.connect(str(socket_path))
-            conn.sendall(line.rstrip(b"\n") + b"\n")
-            return _read_line(conn, MAX_LINE, timeout)
-        except OSError as exc:
-            raise SecretError(
-                f"cannot reach the keeper at {socket_path} ({type(exc).__name__})",
-                ["  is it running?  scitex-security secret serve-grants"],
-            ) from None
-    finally:
-        conn.close()
-
-
-def call(
-    socket_path: "str | os.PathLike[str]", payload: dict, timeout: float = 300.0
-) -> dict:
-    """Send one request to the keeper and return its result.
-
-    Raises
-    ------
-    SecretError
-        When the keeper cannot be reached, or refuses.
-    """
-    line = json.dumps(dict(payload, v=PROTOCOL_VERSION)).encode()
-    return _decode(_exchange(socket_path, line, timeout))
-
-
-def call_relay(argv, payload: dict, timeout: float = 300.0) -> dict:
-    """Send one request through a relay program and return the result.
-
-    The program (typically ``ssh -T grants-client@keeper-host``, an account
-    forced to run :func:`relay`) gets the request line on stdin and prints
-    the keeper's answer line. Nothing but that one line is sent.
-    """
-    import subprocess
-
-    line = json.dumps(dict(payload, v=PROTOCOL_VERSION)).encode() + b"\n"
-    try:
-        proc = subprocess.run(
-            [os.path.expanduser(argv[0]), *argv[1:]],
-            input=line,
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise SecretError(
-            f"cannot reach the keeper through the relay ({type(exc).__name__})"
-        ) from None
-    first = proc.stdout.split(b"\n", 1)[0]
-    if not first.strip():
-        raise SecretError(
-            f"the relay gave no answer (exit {proc.returncode})",
-            ["  check the relay command (secret_grants.relay) and the keeper"],
-        )
-    return _decode(first)
-
-
-def _bound_to(answer: bytes, client: str) -> bytes:
-    """The keeper's answer, or a refusal when the keeper did not take the
-    request for ``client``. A keeper that does not know this account as a
-    relay must never look like a working one."""
-    try:
-        parsed = json.loads(answer)
-    except ValueError:
-        parsed = None
-    if not isinstance(parsed, dict):
-        return json.dumps(
-            {"ok": False, "error": "the keeper sent an unreadable answer"}
-        ).encode()
-    if parsed.get("ok") and parsed.get("client") != client:
-        return json.dumps(
-            {
-                "ok": False,
-                "error": (
-                    f"the keeper did not bind this request to client "
-                    f"'{client}': nothing was passed on"
-                ),
-                "notes": [
-                    "  on the keeper: is this account in secret_grants.relay_users?"
-                ],
-                "code": 1,
-            }
-        ).encode()
-    return answer
-
-
-def relay(
-    socket_path: "str | os.PathLike[str]",
-    stdin,
-    stdout,
-    *,
-    client: str,
-    agent: Optional[str] = None,
-) -> None:
-    """Carry ONE request from ``stdin`` to the keeper and write its answer.
-
-    This is the whole remote interface: the forced command of a login that
-    has no shell. ``client`` (and ``agent``, when given) come from that
-    command line, i.e. from the SSH key the keeper's administrator
-    installed, and REPLACE whatever the remote side sent. Only client
-    operations and their known fields are passed on.
-    """
-    client = check_client(client)
-    line = stdin.readline(MAX_CLIENT_LINE + 1)
-    if len(line) > MAX_CLIENT_LINE:
-        raise SecretError("request too large")
-    try:
-        request = json.loads(line or b"{}")
-    except ValueError:
-        raise SecretError("the request is not JSON") from None
-    refusal = version_refusal(request, "relay")
-    if refusal is not None:
-        raise refusal
-    op = str(request.get("op") or "")
-    if op not in CLIENT_OPS:
-        raise SecretError(f"{op or '(nothing)'}: not available through the relay")
-    clean = {k: request[k] for k in _CLIENT_FIELDS if k in request}
-    clean.update(v=PROTOCOL_VERSION, client=client)
-    if agent:
-        clean["agent"] = check_agent(agent)
-    answer = _exchange(socket_path, json.dumps(clean).encode(), 300.0)
-    answer = _bound_to(answer, client)
-    stdout.write(answer + b"\n")
-    stdout.flush()
+        return getattr(_grant_client, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [
     "PROTOCOL_SINCE",
     "PROTOCOL_VERSION",
-    "call",
-    "call_relay",
     "check_client",
     "dispatch",
-    "relay",
     "serve",
     "uids",
 ]
