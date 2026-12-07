@@ -101,7 +101,10 @@ def enroll_totp_cmd(issuer, account, replace, confirm_code, unlock, dry_run) -> 
 
     try:
         settings = GrantSettings.load()
-        if settings.socket is not None or settings.relay:
+        # A keeper's own config names its socket too (serve-grants' default,
+        # keeper-local admin commands); what only a keeper has is an
+        # approval channel. A relay, or a socket with no channel, is a client.
+        if settings.relay or (settings.socket is not None and not settings.channel):
             raise SecretError(
                 "enrol on the keeper itself, as the keeper's account "
                 "(this process is configured as a client)"
