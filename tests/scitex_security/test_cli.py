@@ -11,6 +11,7 @@ module namespace with the ``swap_attrs`` context manager from
 ``tests/_helpers.py``. Each test asserts exactly one property.
 """
 
+import os
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ from _helpers import (
     FakeLatestPath,
     FakeSavePath,
     swap_attrs,
+    unsearchable_cwd,
 )
 from click.testing import CliRunner
 
@@ -316,3 +318,28 @@ if __name__ == "__main__":
     import os
 
     pytest.main([os.path.abspath(__file__)])
+
+
+# ---------------------------------------------------------------------------
+# a service account run from a directory it cannot search
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_secret_command_runs_from_an_unsearchable_cwd(tmp_path):
+    # Arrange: no explicit config, no keeper settings; state under tmp_path
+    env = {
+        "SCITEX_DIR": str(tmp_path / "scitex"),
+        "SCITEX_SECURITY_HOME": None,
+        "SCITEX_SECURITY_CONFIG": None,
+        "SCITEX_SECURITY_GRANTS_SOCKET": None,
+        "SCITEX_SECURITY_GRANTS_RELAY": None,
+        "SCITEX_SECURITY_GRANTS_DIR": None,
+    }
+    # Act
+    with unsearchable_cwd(tmp_path, "cwd"):
+        result = CliRunner().invoke(
+            main, ["secret", "enroll-totp", "--dry-run"], env=env
+        )
+    # Assert
+    assert (result.exit_code, "authenticator: absent" in result.output) == (0, True)

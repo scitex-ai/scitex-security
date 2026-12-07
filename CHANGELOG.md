@@ -7,7 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added (agent-blind use; protocol 2)
+### Added (0.7.0: agent-blind use; protocol 2)
 
 - Use policies for restricted secrets (`secret encrypt --restricted --policy FILE`): declared by the administrator, checked and kept by the keeper, quoted in the approval question, pinned by SHA-256 in each grant. A secret with a declared use is use-only by default: the keeper refuses to release it. Replacing a value without `--policy` keeps its policy. Secrets without a policy behave as before.
 - Key-injecting HTTP proxy (`http.forward`; `secret exec-http`, `secret serve-proxy`): the keeper adds the credential and forwards one request to the single https upstream of the policy, within its `METHOD /path` allow-list, over verified TLS to an address resolved once and checked to be public; redirects are not followed; echoes of the credential are removed and response headers are allow-listed; size and time limits. Keeper settings `upstream_ca_file`, `upstream_private_ok`, `http_timeout`, `http_max_request_bytes`, `http_max_response_bytes`.
@@ -17,6 +17,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Hardening after review: request paths are brought to one canonical form (paths an upstream could read differently are refused) and optional query-parameter rules; `**` rules need `allow_broad: true`; responses with any content or transfer coding, or compressed content, are refused, and the echo scan covers many more encodings and partial tokens; `serve-proxy` answers only its owner (key in the base URL, own Host, same Unix user); each keeper connection runs on its own thread with per-grant and keeper-wide use limits, and resolving counts against the deadline; the approval question says RELEASE or USE ONLY on its first line; SSH certificates default to 2 minutes, `force_command` is available, and `secret fetch-ssh-krl` produces a revocation list; the keeper disables core dumps and is not dumpable; RSA keys under 2048 bits are refused.
 - Second review round, design changes: a use returns by default only the status and allow-listed headers; the policy's `response` declares more (`json_fields` with listed plain fields, or `body`, which the question flags as "the agent sees the full reply"); a reply holding the credential or compressed data anywhere is refused whole, never redacted. `serve-proxy` serves a Unix socket in a 0700 directory checked by the kernel (`--tcp` needs a key header from a 0600 file; no key in URLs). With `force_command`, SSH extensions need `allow_extensions_with_command` and are listed in the question. The keeper keeps connections reserved for administrators, caps connections per user and drops clients that send nothing. Method-override headers and body fields are refused; IPv4-translated and multicast addresses refused; a re-stored name keeps its last policy even after retired files are cleaned up; the private ssh-agent is killed as soon as a signature returns.
 - **Downgrade warning**: a keeper older than this release ignores use policies and would release use-only secrets. Do not downgrade the keeper while use-only secrets are stored.
+- **Deployment note**: Agent-blind use is a trust boundary only when the keeper runs as a different uid than agents and agents cannot sudo/docker to it (e.g. a separate host); on a shared-uid host it prevents accidental exposure only.
+
+### Fixed (0.6.2)
+
+- A command run from a directory the process cannot search (a service account below another user's mode-700 home, or a deleted cwd) no longer fails with `Permission denied: '<dir>/.git'`. The upward `.git` walks (config project scope, local-state project root, the keyring-in-checkout check) treat an unreadable directory as holding no `.git` and go on, so the user scope applies.
+- `secret enroll-totp` runs on a keeper whose config names its socket (`secret_grants.socket`). It is refused only on a client: a relay is configured, or a socket is configured with no approval `channel`.
 
 ### Fixed (0.6.1)
 

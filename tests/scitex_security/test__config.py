@@ -1,9 +1,14 @@
 """Tests for the scitex-security config chain."""
 
-from _helpers import raised
+import logging
+import os
+
+import pytest
+from _helpers import raised, unsearchable_cwd
 
 from scitex_security._config import (
     ConfigError,
+    _project_config,
     config_section,
     find_config_path,
     load_config,
@@ -97,3 +102,80 @@ def test_config_section_rejects_non_mapping_section():
     error = raised(config_section, config, "redact")
     # Assert
     assert isinstance(error, ConfigError)
+
+
+needs_non_root = pytest.mark.skipif(
+    os.geteuid() == 0, reason="root ignores directory permissions"
+)
+
+
+@needs_non_root
+@pytest.mark.parametrize("locked", ["cwd", "parent"])
+def test_unsearchable_cwd_falls_back_to_user_scope(tmp_path, locked):
+    # Arrange
+    user = _write(tmp_path / "home" / "security" / "config.yaml")
+    env = {"SCITEX_DIR": str(tmp_path / "home")}
+    # Act
+    with unsearchable_cwd(tmp_path, locked):
+        found = find_config_path(environ=env)
+    # Assert
+    assert found == user
+
+
+@needs_non_root
+def test_project_config_skips_an_unsearchable_directory(tmp_path):
+    # Arrange
+    (tmp_path / ".git").mkdir()
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    # Act
+    try:
+        found = _project_config(locked)
+    finally:
+        locked.chmod(0o700)
+    # Assert
+    assert found == tmp_path / ".scitex" / "security" / "config.yaml"
+
+
+def test_deleted_cwd_falls_back_to_user_scope(tmp_path):
+    # Arrange
+    user = _write(tmp_path / "home" / "security" / "config.yaml")
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    before = os.getcwd()
+    os.chdir(gone)
+    gone.rmdir()
+    # Act
+    try:
+        found = find_config_path(environ={"SCITEX_DIR": str(tmp_path / "home")})
+    finally:
+        os.chdir(before)
+    # Assert
+    assert found == user
+
+
+@needs_non_root
+def test_unsearchable_project_scope_falls_back_to_user_scope(tmp_path, caplog):
+    # Arrange: .git is readable, but .scitex/security cannot be searched
+    caplog.set_level(logging.DEBUG, logger="scitex_security._config")
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    _write(tmp_path / "repo" / ".scitex" / "security" / "config.yaml")
+    locked = tmp_path / "repo" / ".scitex" / "security"
+    user = _write(tmp_path / "home" / "security" / "config.yaml")
+    locked.chmod(0)
+    # Act
+    try:
+        found = find_config_path(
+            environ={"SCITEX_DIR": str(tmp_path / "home")}, cwd=tmp_path / "repo"
+        )
+    finally:
+        locked.chmod(0o700)
+    # Assert
+    assert (
+        found,
+        any("unreadable config" in r.getMessage() for r in caplog.records),
+    ) == (
+        user,
+        True,
+    )

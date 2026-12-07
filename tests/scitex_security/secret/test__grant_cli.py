@@ -267,8 +267,20 @@ def test_enroll_totp_shows_the_secret_once_and_a_code_from_it_confirms(ge):
 
 
 def test_enroll_totp_is_refused_on_a_client(ge):
-    # Arrange
-    env = ge.env(ge.agent_home, socket=ge.root / "k.sock")
+    # Arrange: a client names the keeper's socket and has no approval channel
+    ge.write_config(channel="", socket=str(ge.root / "k.sock"))
+    # Act
+    r = ge.cli("enroll-totp", "--dry-run", env=ge.env(ge.agent_home))
+    # Assert
+    assert (r.returncode, "enrol on the keeper itself" in r.stderr.decode()) == (
+        1,
+        True,
+    )
+
+
+def test_enroll_totp_is_refused_with_a_relay(ge):
+    # Arrange: a relay reaches a keeper elsewhere, even with a channel set
+    env = dict(ge.env(ge.agent_home), SCITEX_SECURITY_GRANTS_RELAY="ssh keeper")
     # Act
     r = ge.cli("enroll-totp", "--dry-run", env=env)
     # Assert
@@ -276,6 +288,15 @@ def test_enroll_totp_is_refused_on_a_client(ge):
         1,
         True,
     )
+
+
+def test_enroll_totp_runs_on_a_keeper_whose_config_names_its_socket(ge):
+    # Arrange: the keeper's own config names its socket and its channel
+    ge.write_config(socket=str(ge.root / "k.sock"))
+    # Act
+    r = ge.cli("enroll-totp", "--dry-run")
+    # Assert
+    assert (r.returncode, "authenticator: absent" in r.stderr.decode()) == (0, True)
 
 
 def test_by_default_a_request_needs_an_enrolled_authenticator(stored):
