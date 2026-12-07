@@ -30,7 +30,8 @@ from _grant_fixtures import (  # noqa: F401
 )
 from _grant_keeper_fixtures import keeper, start_keeper  # noqa: F401
 
-from scitex_security.secret._grant_broker import _answer, call, relay
+from scitex_security.secret._grant_broker import _answer
+from scitex_security.secret._grant_client import call, relay
 
 REASON = "rotate the dummy record"
 
