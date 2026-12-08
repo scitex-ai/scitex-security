@@ -7,6 +7,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-31
+
+### Added
+
+- `secret_grants.enforce_github_admin` (off by default): entries named `github-admin*` or `bound-*` can only be used
+  for one reviewed operation, over a relay that belongs to one client. An entry without such a rule is refused.
+  - `bound_http`: one approved HTTP request.
+  - `bound_script`: one start of a script whose full SHA-256 was approved (`secret request --script-sha`,
+    `secret exec-script`). The credential reaches the script and its children in `GH_TOKEN`; review the whole script.
+- `scripts/keeper-bound/`: setup, limits and a self-test with invented keys.
+
+### Changed
+
+- README: how to type a password hidden, and what `round-trip verified` means.
+
 ## [0.14.0] - 2026-12-26
 
 ### Added
