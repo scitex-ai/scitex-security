@@ -25,6 +25,7 @@ from _grant_fixtures import (  # noqa: F401
 from _use_fixtures import approve, body_of, keeper_engine, op, store
 from _use_upstream import TOKEN, contains_token, http_policy, upstreams  # noqa: F401
 
+from scitex_security.secret import _use_http
 from scitex_security.secret._grant_channel import notice_data
 from scitex_security.secret._grant_mail import compose
 from scitex_security.secret._use_http import pin_address
@@ -542,14 +543,26 @@ def test_an_oversized_request_body_is_refused(blind):
 
 
 @pytest.mark.parametrize("path", ["/slow", "/slowheaders"])
-def test_a_slow_upstream_hits_one_deadline(blind, path):
-    # Arrange
+def test_a_slow_upstream_hits_one_deadline(blind, path, monkeypatch):
+    # Arrange: measure HTTPS forwarding from its deadline boundary.
     engine, *_ = blind
-    started = time.monotonic()
+    forward = _use_http.forward
+    durations = []
+
+    def timed_forward(*args, **kwargs):
+        started = time.monotonic()
+        try:
+            return forward(*args, **kwargs)
+        finally:
+            durations.append(time.monotonic() - started)
+
+    monkeypatch.setattr(_use_http, "forward", timed_forward)
     # Act
     message = message_of(get, engine, path)
-    # Assert: http_timeout_s is 3, plus a margin
-    assert ("too slow" in message, time.monotonic() - started < 5) == (True, True)
+    # Assert: the transport has a single three-second budget, plus margin.
+    assert "too slow" in message
+    (elapsed,) = durations
+    assert elapsed < 5
 
 
 # ------------------------------------------------- storing the policy
