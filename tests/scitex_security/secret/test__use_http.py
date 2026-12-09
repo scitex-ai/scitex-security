@@ -27,8 +27,9 @@ from _use_upstream import TOKEN, contains_token, http_policy, upstreams  # noqa:
 
 from scitex_security.secret._grant_channel import notice_data
 from scitex_security.secret._grant_mail import compose
-from scitex_security.secret._use_http import pin_address
-from scitex_security.secret._use_policy import policy_path
+from scitex_security.secret._use_http import Limits, forward, pin_address
+from scitex_security.secret._use_http_check import check_request
+from scitex_security.secret._use_policy import parse_policy, policy_path
 
 NAME = "tmp-api"
 
@@ -542,14 +543,22 @@ def test_an_oversized_request_body_is_refused(blind):
 
 
 @pytest.mark.parametrize("path", ["/slow", "/slowheaders"])
-def test_a_slow_upstream_hits_one_deadline(blind, path):
+def test_a_slow_upstream_hits_one_deadline(upstreams, path):
     # Arrange
-    engine, *_ = blind
-    started = time.monotonic()
+    ca, good, *_ = upstreams
+    use = parse_policy(http_policy(good.port)).http
+    limits = Limits(
+        timeout_s=3, private_ok=("127.0.0.1/32", "::1/128"), ca_file=str(ca.pem)
+    )
+    outgoing = check_request(
+        use, {"method": "GET", "path": path}, limits.max_request_bytes
+    )
     # Act
-    message = message_of(get, engine, path)
-    # Assert: http_timeout_s is 3, plus a margin
-    assert ("too slow" in message, time.monotonic() - started < 5) == (True, True)
+    started = time.monotonic()
+    message = message_of(forward, use, outgoing, TOKEN.decode("ascii"), limits)
+    elapsed = time.monotonic() - started
+    # Assert: the HTTPS exchange has one three-second budget, plus margin.
+    assert ("too slow" in message, elapsed < 5) == (True, True), (message, elapsed)
 
 
 # ------------------------------------------------- storing the policy
