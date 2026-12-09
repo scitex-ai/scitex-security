@@ -187,16 +187,20 @@ def test_history_returns_recent_projection_without_payloads(stored):
     grant = engine.request("tmp-token", REASON, "30m", HOST_A)
     with engine.state.locked():
         engine.state.audit(
-            "used", engine.clock(), grant=grant, caller=HOST_A,
-            op="http.forward", reason=REASON, body="fake request body",
+            "used",
+            engine.clock(),
+            grant=grant,
+            caller=HOST_A,
+            op="http.forward",
+            reason=REASON,
+            body="fake request body",
         )
 
     history = dispatch(engine, "history", {"limit": 1}, CALLER, admin=True)
 
     assert history["total"] > 1
     assert [
-        (event["grant"], event["event"], event["op"])
-        for event in history["events"]
+        (event["grant"], event["event"], event["op"]) for event in history["events"]
     ] == [(grant.id, "used", "http.forward")]
     assert history["events"][0].keys().isdisjoint({"reason", "body", "prev"})
 
