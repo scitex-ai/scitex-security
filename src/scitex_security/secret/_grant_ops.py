@@ -23,6 +23,7 @@ may also see and revoke everyone's grants and:
 
 ``put``       store or replace a restricted secret, with its use policy
 ``retire``    take one out of use
+``history``   read a limited, verified projection of the audit log
 
 Storing is an administrator's act because whoever chooses the ciphertext
 chooses what an approved reader will receive. The keeper also checks that a
@@ -55,11 +56,43 @@ from ._use_policy import (
 )
 
 CLIENT_OPS = ("request", "status", "read", "revoke") + USE_OPS
-ADMIN_OPS = ("put", "retire", "ssh.krl")
+ADMIN_OPS = ("put", "retire", "ssh.krl", "history")
 RETIRED_SUBDIR = ".retired"
 #: The last policy stored for each name; retire and cleanup leave it.
 HISTORY_SUBDIR = ".policy-history"
 OPERATOR_ONLY = "this operation is for the operator, on the keeper host itself"
+HISTORY_FIELDS = (
+    "ts",
+    "event",
+    "grant",
+    "name",
+    "agent",
+    "by_agent",
+    "by_host",
+    "op",
+    "method",
+    "host",
+    "status",
+    "principals",
+    "valid_s",
+    "serial",
+)
+
+
+def _history(engine: GrantEngine, limit: object) -> dict:
+    """Return recent audited events, omitting reason, request bodies and values."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise SecretError("history limit must be an integer from 1 to 100", code=2)
+    with engine.state.locked():
+        total = engine.state.verify_audit()
+        records = engine.state.read_audit()[-limit:]
+    return {
+        "total": total,
+        "events": [
+            {key: record[key] for key in HISTORY_FIELDS if key in record}
+            for record in reversed(records)
+        ],
+    }
 
 
 def _public(engine: GrantEngine, grants) -> list:
@@ -337,6 +370,8 @@ def dispatch(
         out.update(_retire(engine, payload, caller))
     elif op == "ssh.krl":
         out.update(_ssh_krl(engine, payload, caller))
+    elif op == "history":
+        out.update(_history(engine, payload.get("limit", 50)))
     else:
         raise SecretError(f"unknown operation '{op}'", code=2)
     return out

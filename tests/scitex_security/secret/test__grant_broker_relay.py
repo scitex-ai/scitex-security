@@ -276,6 +276,7 @@ def test_the_socket_refuses_an_admin_operation_from_a_uid_that_is_not_admin(ge):
     [
         {"op": "put", "name": "tmp-token", "ciphertext_b64": "AAAA", "replace": True},
         {"op": "retire", "name": "tmp-token"},
+        {"op": "history", "limit": 10},
         {"op": "dump-everything"},
     ],
 )
