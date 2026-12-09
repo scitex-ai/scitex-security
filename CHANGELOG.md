@@ -7,6 +7,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-09
+
+### Added
+
+- On the Keeper host, `secret grant-history` verifies the audit chain and
+  exports recent grant events for operator review.
+- The optional Django console shows grant history and pending approvals. Its
+  session-authenticated API provides recent events, pending requests, and
+  approval submission.
+- A dedicated Unix review role lists pending requests and submits approval
+  proofs. Keeper verifies the original email challenge and TOTP, and logs
+  the reviewing operator without recording either code.
+
 ### Fixed
 
 - The relay client backs off from a keeper it cannot reach. A transport failure (no answer and ssh's exit status 255: refused, reset, throttled) is retried at most 3 times in all, after exponential delays with full jitter (2 s base, 30 s cap). After a failed call, later calls of the same user wait out a cool-down that doubles per failed call (30 s up to 15 min) and fail fast without connecting; the first answer from the keeper, a refusal included, clears it. State: `<security root>/relay-backoff.json` (0600, times and a count only). Why: fleet hosts often share one address, and sshd's per-source penalties (`PerSourcePenalties`) refuse that address after a few failed logins, so one agent's retry loop could lock every host out of the keeper. A refusal by the keeper is never retried.
