@@ -176,13 +176,17 @@ def test_an_administrator_sees_and_revokes_everything(stored):
 
 
 def test_history_is_operator_only(stored):
+    # Arrange
     engine = stored.engine(FakeChannel())
     engine.request("tmp-token", REASON, "30m", HOST_A)
+    # Act
     message = refusal_text(dispatch, engine, "history", {}, HOST_B)
+    # Assert
     assert "for the operator, on the keeper host itself" in message
 
 
 def test_history_returns_recent_projection_without_payloads(stored):
+    # Arrange
     engine = stored.engine(FakeChannel())
     grant = engine.request("tmp-token", REASON, "30m", HOST_A)
     with engine.state.locked():
@@ -196,23 +200,26 @@ def test_history_returns_recent_projection_without_payloads(stored):
             body="fake request body",
         )
 
+    # Act
     history = dispatch(engine, "history", {"limit": 1}, CALLER, admin=True)
-
-    assert history["total"] > 1
-    assert [
-        (event["grant"], event["event"], event["op"]) for event in history["events"]
-    ] == [(grant.id, "used", "http.forward")]
-    assert history["events"][0].keys().isdisjoint({"reason", "body", "prev"})
+    # Assert
+    assert (
+        history["total"] > 1,
+        [(event["grant"], event["event"], event["op"]) for event in history["events"]],
+        history["events"][0].keys().isdisjoint({"reason", "body", "prev"}),
+    ) == (True, [(grant.id, "used", "http.forward")], True)
 
 
 def test_history_fails_if_the_audit_log_is_modified(stored):
+    # Arrange
     engine = stored.engine(FakeChannel())
     engine.request("tmp-token", REASON, "30m", HOST_A)
     with engine.state.audit_path.open("a") as stream:
         stream.write("{}\n")
 
+    # Act
     message = refusal_text(dispatch, engine, "history", {}, CALLER, admin=True)
-
+    # Assert
     assert "is broken at record" in message
 
 
