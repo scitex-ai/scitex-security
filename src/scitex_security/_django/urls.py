@@ -13,4 +13,5 @@ urlpatterns = [
     path("", history_view, name="history"),
     path("api/snapshots/<slug:snapshot_id>/", history_api, name="history_api"),
     path("review/", review_view, name="review"),
+    path("api/reviews/", review_view, {"as_json": True}, name="review_api"),
 ]

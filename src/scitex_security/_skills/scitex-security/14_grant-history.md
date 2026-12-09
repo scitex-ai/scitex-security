@@ -47,3 +47,10 @@ uses Django sessions and CSRF protection. Keep the request email and the
 operator's authenticator in service. The Keeper checks both codes,
 applies the original grant rules and records the review actor without
 storing either code.
+
+Use `GET api/reviews/` to list pending requests in JSON and obtain a CSRF
+cookie. Submit an approval with `POST api/reviews/` and the form fields
+`grant_id`, `request_code` and `totp`. Send the same active superuser
+session and the CSRF token with the POST. The response contains the grant
+ID and resulting Keeper state. The browser form and API share the same
+Keeper socket and verification.

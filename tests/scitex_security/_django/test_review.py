@@ -141,6 +141,36 @@ def _exercise_review():
             assert approval["by_agent"] == f"operator-{operator.pk}"
             assert approval.keys().isdisjoint({"request_code", "totp"})
             assert client.post(url, proof, HTTP_X_CSRFTOKEN=token).status_code == 503
+
+            clock.advance(121)
+            api_grant = engine.request("tmp-token", "Review through JSON", "2m", CALLER)
+            api = "/keeper/api/reviews/"
+            api_client = Client(enforce_csrf_checks=True)
+            assert api_client.get(api).status_code == 403
+            api_client.force_login(staff)
+            assert api_client.get(api).status_code == 403
+            api_client.force_login(operator)
+            response = api_client.get(api)
+            assert response.status_code == 200
+            assert "no-store" in response.headers["Cache-Control"]
+            (pending,) = response.json()["grants"]
+            assert pending["id"] == api_grant.id
+            assert pending.keys().isdisjoint({"request_code", "totp", "value"})
+            token = api_client.cookies["csrftoken"].value
+            proof = {
+                "grant_id": api_grant.id,
+                "request_code": channel.asked[-1].code,
+                "totp": app_code(clock),
+            }
+            assert api_client.post(api, proof).status_code == 403
+            response = api_client.post(api, proof, HTTP_X_CSRFTOKEN=token)
+            assert response.status_code == 200
+            assert response.json() == {"id": api_grant.id, "state": "approved"}
+            assert "no-store" in response.headers["Cache-Control"]
+            assert api_client.get(api).json() == {"grants": []}
+            assert (
+                api_client.post(api, proof, HTTP_X_CSRFTOKEN=token).status_code == 503
+            )
             print(
                 "Real Django session and CSRF, Unix peer role, two-factor approval, and replay rejection passed"
             )
