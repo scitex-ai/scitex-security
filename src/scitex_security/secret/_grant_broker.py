@@ -58,6 +58,7 @@ from ._common import MAX_SECRET_BYTES, SecretError, say, warn
 from ._grant_engine import GrantEngine
 from ._grant_model import Caller, check_agent
 from ._grant_ops import CLIENT_OPS, dispatch
+from ._grant_review import review
 
 PROTOCOL_VERSION = 2
 #: The release (of this package) that introduced the current protocol.
@@ -210,6 +211,7 @@ def _answer(engine: GrantEngine, conn: socket.socket, roles: dict) -> None:
         if allowed is not None and uid not in allowed:
             raise SecretError(f"Unix user {uid} may not use this keeper")
         from_relay = uid in roles["relay"]
+        from_review = uid in roles["review"]
         admin = uid in roles["admin"] and not from_relay
         limit = MAX_LINE if admin else MAX_CLIENT_LINE
         request = json.loads(
@@ -243,7 +245,10 @@ def _answer(engine: GrantEngine, conn: socket.socket, roles: dict) -> None:
                 )
             caller = Caller(agent, uid, pid, host=socket.gethostname())
         answer: dict = {"ok": True}
-        answer.update(dispatch(engine, op, request, caller, admin=admin))
+        if from_review:
+            answer.update(review(engine, op, request, caller))
+        else:
+            answer.update(dispatch(engine, op, request, caller, admin=admin))
         if from_relay:
             answer["client"] = caller.client  # whom the keeper took it for
     except SecretError as exc:
@@ -330,6 +335,7 @@ def serve(
     allowed_uids: Optional[set] = None,
     relay_uids: Iterable[int] = (),
     admin_uids: Iterable[int] = (),
+    review_uids: Iterable[int] = (),
     stop: Optional[threading.Event] = None,
     on_ready: Optional[Callable[[], Any]] = None,
 ) -> None:
@@ -343,6 +349,8 @@ def serve(
     is answered on its own thread (at most :data:`MAX_CONNECTIONS` at once),
     and agent-blind uses are limited by a :class:`UseLimiter`, so a slow
     upstream never holds up status, revoke or administration.
+    Review accounts can submit decisions but cannot act as relay clients
+    or as administrators.
     """
     if not hasattr(socket, "SO_PEERCRED"):
         raise SecretError("the keeper needs Linux (SO_PEERCRED) to identify callers")
@@ -353,7 +361,12 @@ def serve(
         "allowed": allowed_uids,
         "relay": set(relay_uids),
         "admin": {os.getuid(), 0} | set(admin_uids),
+        "review": set(review_uids),
     }
+    if roles["review"] & (roles["relay"] | roles["admin"]):
+        raise SecretError(
+            "review accounts must be distinct from relay and administrator accounts"
+        )
     _claim_socket(path)
     harden_process()
     from ._grant_use import UseLimiter

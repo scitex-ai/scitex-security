@@ -423,6 +423,7 @@ def serve_cmd(
         engine = GrantEngine(settings, channel)
         relay_uids = uids(tuple(relay_users) + settings.relay_users)
         admin_uids = uids(tuple(admin_users) + settings.admin_users)
+        review_uids = uids(settings.review_users)
         if dry_run:
             check = getattr(channel, "check", None)
             if check is not None:
@@ -442,6 +443,7 @@ def serve_cmd(
             allowed_uids=set(allow_uids) or None,
             relay_uids=relay_uids,
             admin_uids=admin_uids,
+            review_uids=review_uids,
             stop=stop,
         )
     except (SecretError, ConfigError, OSError, ValueError) as exc:
