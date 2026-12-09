@@ -62,8 +62,20 @@ RETIRED_SUBDIR = ".retired"
 HISTORY_SUBDIR = ".policy-history"
 OPERATOR_ONLY = "this operation is for the operator, on the keeper host itself"
 HISTORY_FIELDS = (
-    "ts", "event", "grant", "name", "agent", "by_agent", "by_host",
-    "op", "method", "host", "status", "principals", "valid_s", "serial",
+    "ts",
+    "event",
+    "grant",
+    "name",
+    "agent",
+    "by_agent",
+    "by_host",
+    "op",
+    "method",
+    "host",
+    "status",
+    "principals",
+    "valid_s",
+    "serial",
 )
 
 
