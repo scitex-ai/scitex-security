@@ -314,9 +314,14 @@ def test_the_keeper_cannot_dump_core_or_be_read_by_its_own_user(keeper):
     # Act
     limits = Path(f"/proc/{pid}/limits").read_text()
     core = next(ln for ln in limits.splitlines() if ln.startswith("Max core file size"))
-    environ_owner = os.stat(f"/proc/{pid}/environ").st_uid
-    # Assert: core size 0; a non-dumpable process's /proc files belong to root
-    assert (core.split()[4:6], environ_owner) == (["0", "0"], 0)
+    environ = Path(f"/proc/{pid}/environ")
+    # The owner of a protected proc file depends on the user namespace.
+    if os.geteuid() == 0:
+        environ_is_protected = environ.stat().st_uid == 0
+    else:
+        environ_is_protected = not os.access(environ, os.R_OK, effective_ids=True)
+    # Assert core dumps are disabled and the same-UID parent is denied access.
+    assert (core.split()[4:6], environ_is_protected) == (["0", "0"], True)
 
 
 def test_a_user_may_hold_only_a_few_client_connections():
