@@ -1,9 +1,9 @@
 """Exercise the actual Django URL and session stack in a separate interpreter."""
 
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -20,16 +20,40 @@ def _exercise_console():
 
     scratch = Path(sys.argv[1])
     snapshot = scratch / "history-test.json"
-    data = {"total": 1, "events": [{"ts": "2026-12-09T02:30:00Z", "event": "used", "agent": "<operator-example>"}]}
+    data = {
+        "total": 1,
+        "events": [
+            {
+                "ts": "2026-12-09T02:30:00Z",
+                "event": "used",
+                "agent": "<operator-example>",
+            }
+        ],
+    }
     snapshot.write_text(json.dumps(data))
     settings.configure(
         SECRET_KEY="synthetic-console-test",
         ALLOWED_HOSTS=["testserver"],
         ROOT_URLCONF="scitex_security._django.urls",
-        INSTALLED_APPS=["django.contrib.auth", "django.contrib.contenttypes", "django.contrib.sessions", "scitex_security._django"],
-        MIDDLEWARE=["django.contrib.sessions.middleware.SessionMiddleware", "django.contrib.auth.middleware.AuthenticationMiddleware"],
-        TEMPLATES=[{"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True}],
-        DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}},
+        INSTALLED_APPS=[
+            "django.contrib.auth",
+            "django.contrib.contenttypes",
+            "django.contrib.sessions",
+            "scitex_security._django",
+        ],
+        MIDDLEWARE=[
+            "django.contrib.sessions.middleware.SessionMiddleware",
+            "django.contrib.auth.middleware.AuthenticationMiddleware",
+        ],
+        TEMPLATES=[
+            {
+                "BACKEND": "django.template.backends.django.DjangoTemplates",
+                "APP_DIRS": True,
+            }
+        ],
+        DATABASES={
+            "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
+        },
         SCITEX_SECURITY_KEEPER_HISTORY_FILE=snapshot,
         DEFAULT_AUTO_FIELD="django.db.models.BigAutoField",
     )
@@ -37,6 +61,7 @@ def _exercise_console():
     from django.contrib.auth import get_user_model
     from django.core.management import call_command
     from django.test import Client
+
     from scitex_security._django.api import PLUGIN
 
     call_command("migrate", verbosity=0)

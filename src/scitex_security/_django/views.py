@@ -44,7 +44,9 @@ def _history_snapshot() -> dict:
 @never_cache
 def history_api(request: HttpRequest) -> JsonResponse:
     if request.method != "GET":
-        response = _api_error(405, "method_not_allowed", "Use GET to read Keeper history.")
+        response = _api_error(
+            405, "method_not_allowed", "Use GET to read Keeper history."
+        )
         response["Allow"] = "GET"
         return response
     if not request.user.is_active or not request.user.is_superuser:

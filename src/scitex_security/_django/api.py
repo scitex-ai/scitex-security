@@ -23,13 +23,29 @@ PLUGIN = ApiPlugin(
                 name="KeeperHistory",
                 fields=(
                     ApiField(name="total", type="integer"),
-                    ApiField(name="events", type="array", description="Newest verified audit events first."),
+                    ApiField(
+                        name="events",
+                        type="array",
+                        description="Newest verified audit events first.",
+                    ),
                 ),
             ),
             errors=(
-                ApiError(code="operator_required", status=403, message="Operator access required."),
-                ApiError(code="method_not_allowed", status=405, message="Use GET to read Keeper history."),
-                ApiError(code="history_unavailable", status=503, message="Keeper history is unavailable."),
+                ApiError(
+                    code="operator_required",
+                    status=403,
+                    message="Operator access required.",
+                ),
+                ApiError(
+                    code="method_not_allowed",
+                    status=405,
+                    message="Use GET to read Keeper history.",
+                ),
+                ApiError(
+                    code="history_unavailable",
+                    status=503,
+                    message="Keeper history is unavailable.",
+                ),
             ),
             auth=AuthScope(project_scope="none", session=True),
             handler="scitex_security._django.views:history_api",
