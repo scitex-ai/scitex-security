@@ -150,19 +150,6 @@ bounded by about `max_concurrent_uses` times twice the response limit.
 
 ## Reading the audit
 
-On the keeper host, an administrator can export up to 100 recent verified
-events. The results include the audit size and newest events first. The
-command checks the audit chain before returning the fields used by an
-operator view.
-
-```bash
-scitex-security secret grant-history --limit 50
-```
-
-Serve a copy of this projection with operator authentication if a dashboard
-needs it. The dashboard can run outside the keeper and needs access only
-to the projection. The keeper's relay accounts cannot request this export.
-
 ```bash
 sudo -u scitex-grants jq -c 'select(.event=="used" or .event=="use-refused" or .event=="use-failed")' \
   /var/lib/scitex-grants/.scitex/security/grants/audit.jsonl
