@@ -7,7 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-09
+## [0.8.1] - 2026-12-09
+
+The v0.8.0 tag did not produce a published package. This release includes its
+Keeper console and relay changes.
 
 ### Added
 
@@ -22,6 +25,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Verify the Keeper's protection against same-user reads and core dumps on
+  native Linux and in rootless containers.
 - The relay client backs off from a keeper it cannot reach. A transport failure (no answer and ssh's exit status 255: refused, reset, throttled) is retried at most 3 times in all, after exponential delays with full jitter (2 s base, 30 s cap). After a failed call, later calls of the same user wait out a cool-down that doubles per failed call (30 s up to 15 min) and fail fast without connecting; the first answer from the keeper, a refusal included, clears it. State: `<security root>/relay-backoff.json` (0600, times and a count only). Why: fleet hosts often share one address, and sshd's per-source penalties (`PerSourcePenalties`) refuse that address after a few failed logins, so one agent's retry loop could lock every host out of the keeper. A refusal by the keeper is never retried.
 - The client half of `_grant_broker` (`call`, `call_relay`, the relay's forced command `relay`) moved to `secret/_grant_client.py`; the old import path still works.
 
