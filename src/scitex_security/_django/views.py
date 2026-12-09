@@ -71,4 +71,11 @@ def history_view(request: HttpRequest) -> HttpResponse:
         snapshot = _history_snapshot()
     except (AttributeError, TypeError, ValueError, OSError):
         return HttpResponse("Keeper history is unavailable.", status=503)
-    return render(request, "scitex_security/keeper_history.html", snapshot)
+    review_enabled = bool(
+        getattr(settings, "SCITEX_SECURITY_KEEPER_REVIEW_SOCKET", None)
+    )
+    return render(
+        request,
+        "scitex_security/keeper_history.html",
+        {**snapshot, "review_enabled": review_enabled},
+    )

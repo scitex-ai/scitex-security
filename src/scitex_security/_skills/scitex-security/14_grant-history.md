@@ -32,3 +32,18 @@ atomically and grant the web process read-only access to that file. Keep
 the Keeper socket, raw audit log, and private credentials outside the
 web process's permissions. Establish an authenticated transfer between
 hosts if the exporter and viewer run on separate hosts.
+
+## Browser approval
+
+Deploy the review view with a dedicated Unix account on the same host
+as the Keeper. List that account in `secret_grants.review_users` and
+give it access to the Keeper socket. The account must be distinct from
+relay and administrator accounts. It can retrieve pending review details
+and submit approval proofs.
+
+Set `SCITEX_SECURITY_KEEPER_REVIEW_SOCKET` to the absolute local socket
+path in Django and serve the operator app over HTTPS. The approval form
+uses Django sessions and CSRF protection. Keep the request email and the
+operator's authenticator in service. The Keeper checks both codes,
+applies the original grant rules and records the review actor without
+storing either code.
