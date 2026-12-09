@@ -243,6 +243,18 @@ def status_cmd(show_all, everyone, agent, as_json) -> None:
         )
 
 
+# -------------------------------------------------------------- grant-history
+@click.command("grant-history")
+@click.option("--limit", type=click.IntRange(1, 100), default=50, show_default=True)
+def history_cmd(limit: int) -> None:
+    """Export recent verified audit events as JSON on the keeper host."""
+    try:
+        result = keeper()("history", limit=limit)
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    _STDOUT.emit(json.dumps({"total": result["total"], "events": result["events"]}))
+
+
 # -------------------------------------------------------------- read-granted
 @click.command("read-granted")
 @click.argument("name")
@@ -435,6 +447,7 @@ def register(group: click.Group) -> None:
     for command in (
         request_cmd,
         status_cmd,
+        history_cmd,
         read_cmd,
         revoke_cmd,
         retire_cmd,
