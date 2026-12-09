@@ -3,11 +3,16 @@
 import json
 from pathlib import Path
 
-from django.conf import settings
-from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import render
-from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET
+try:
+    from django.conf import settings
+    from django.http import HttpRequest, HttpResponse, JsonResponse
+    from django.shortcuts import render
+    from django.views.decorators.cache import never_cache
+    from django.views.decorators.http import require_GET
+except ImportError as exc:
+    raise ImportError(
+        "Keeper Web support needs Django. Install scitex-security[all]."
+    ) from exc
 
 from scitex_security.secret._grant_ops import HISTORY_FIELDS
 
@@ -42,19 +47,27 @@ def _history_snapshot() -> dict:
 
 
 @never_cache
-def history_api(request: HttpRequest) -> JsonResponse:
+def history_api(request: HttpRequest, snapshot_id: str) -> JsonResponse:
     if request.method != "GET":
         response = _api_error(
-            405, "method_not_allowed", "Use GET to read Keeper history."
+            405, "scitex-security.method_not_allowed", "Use GET to read Keeper history."
         )
         response["Allow"] = "GET"
         return response
     if not request.user.is_active or not request.user.is_superuser:
-        return _api_error(403, "operator_required", "Operator access required.")
+        return _api_error(
+            403, "scitex-security.operator_required", "Operator access required."
+        )
+    if snapshot_id != "latest":
+        return _api_error(
+            404, "scitex-security.snapshot_not_found", "Keeper snapshot not found."
+        )
     try:
         snapshot = _history_snapshot()
     except (AttributeError, TypeError, ValueError, OSError):
-        return _api_error(503, "history_unavailable", "Keeper history is unavailable.")
+        return _api_error(
+            503, "scitex-security.history_unavailable", "Keeper history is unavailable."
+        )
     return JsonResponse(snapshot)
 
 

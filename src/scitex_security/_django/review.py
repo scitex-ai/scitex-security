@@ -2,14 +2,19 @@
 
 from pathlib import Path
 
-from django import forms
-from django.conf import settings
-from django.http import HttpRequest, HttpResponse
-from django.shortcuts import render
-from django.views.decorators.cache import never_cache
-from django.views.decorators.csrf import csrf_protect
-from django.views.decorators.debug import sensitive_post_parameters
-from django.views.decorators.http import require_http_methods
+try:
+    from django import forms
+    from django.conf import settings
+    from django.http import HttpRequest, HttpResponse
+    from django.shortcuts import render
+    from django.views.decorators.cache import never_cache
+    from django.views.decorators.csrf import csrf_protect
+    from django.views.decorators.debug import sensitive_post_parameters
+    from django.views.decorators.http import require_http_methods
+except ImportError as exc:
+    raise ImportError(
+        "Keeper Web support needs Django. Install scitex-security[all]."
+    ) from exc
 
 from scitex_security.secret._common import SecretError
 from scitex_security.secret._grant_client import call

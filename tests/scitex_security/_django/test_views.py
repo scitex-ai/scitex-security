@@ -11,7 +11,6 @@ import pytest
 def test_history_console_requires_operator_and_projects_only_history(tmp_path):
     # Arrange
     pytest.importorskip("django")
-    pytest.importorskip("scitex_sdk.app.api_plugin")
     # Act
     result = subprocess.run([sys.executable, __file__, str(tmp_path)], timeout=30)
     # Assert
@@ -66,37 +65,40 @@ def _exercise_console():
     from django.core.management import call_command
     from django.test import Client
 
-    from scitex_security._django.api import PLUGIN
-
     call_command("migrate", verbosity=0)
     user_model = get_user_model()
     viewer = user_model.objects.create_user(username="staff", is_staff=True)
     operator = user_model.objects.create_superuser(username="operator")
+    inactive = user_model.objects.create_superuser(username="disabled", is_active=False)
     client = Client()
-    assert client.get("/api/history/").status_code == 403
+    assert client.get("/api/snapshots/latest/").status_code == 403
     client.force_login(viewer)
     assert client.get("/").status_code == 403
-    assert client.get("/api/history/").status_code == 403
+    assert client.get("/api/snapshots/latest/").status_code == 403
+    client.force_login(inactive)
+    assert client.get("/api/snapshots/latest/").status_code == 403
     client.force_login(operator)
-    response = client.get("/api/history/")
+    response = client.get("/api/snapshots/latest/")
     assert response.status_code == 200
     assert response.json() == data
+    missing = client.get("/api/snapshots/unknown/")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "scitex-security.snapshot_not_found"
     assert "no-store" in response.headers["Cache-Control"]
     page = client.get("/")
     assert page.status_code == 200
     assert b"&lt;operator-example&gt;" in page.content
     assert b"<operator-example>" not in page.content
-    response = client.post("/api/history/")
+    response = client.post("/api/snapshots/latest/")
     assert response.status_code == 405 and response.headers["Allow"] == "GET"
-    assert response.json()["error"]["code"] == "method_not_allowed"
-    assert PLUGIN.routes[0].auth.session and PLUGIN.routes[0].read_only
+    assert response.json()["error"]["code"] == "scitex-security.method_not_allowed"
     data["events"][0]["body"] = "should never be published"
     snapshot.write_text(json.dumps(data))
-    assert client.get("/api/history/").status_code == 503
+    assert client.get("/api/snapshots/latest/").status_code == 503
     assert client.get("/").status_code == 503
-    assert "should never" not in client.get("/api/history/").content.decode()
+    assert "should never" not in client.get("/api/snapshots/latest/").content.decode()
     snapshot.unlink()
-    assert client.get("/api/history/").status_code == 503
+    assert client.get("/api/snapshots/latest/").status_code == 503
 
 
 if __name__ == "__main__":
