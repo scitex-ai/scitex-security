@@ -15,6 +15,9 @@
 <body>
   <main>
     <h1>Keeper history</h1>
+    {% if review_enabled %}
+    <nav><a href="{% url 'scitex_security_keeper:review' %}">Pending approvals</a></nav>
+    {% endif %}
     <p>{{ events|length }} of {{ total }} recorded events</p>
     <table>
       <thead>
