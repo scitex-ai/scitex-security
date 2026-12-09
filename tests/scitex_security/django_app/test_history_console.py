@@ -9,9 +9,13 @@ import pytest
 
 
 def test_history_console_requires_operator_and_projects_only_history(tmp_path):
+    # Arrange
     pytest.importorskip("django")
     pytest.importorskip("scitex_sdk.app.api_plugin")
-    subprocess.run([sys.executable, __file__, str(tmp_path)], check=True, timeout=30)
+    # Act
+    result = subprocess.run([sys.executable, __file__, str(tmp_path)], timeout=30)
+    # Assert
+    assert result.returncode == 0
 
 
 def _exercise_console():
