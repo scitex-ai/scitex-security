@@ -202,6 +202,7 @@ class GrantSettings:
     max_reads: int = 1  # releases per grant; 0 = until it expires
     relay_users: tuple = ()  # accounts whose requests come through the relay
     admin_users: tuple = ()  # accounts that may store, retire, revoke all
+    review_users: tuple = ()  # accounts restricted to browser review operations
     recipient_fingerprints: tuple = ()  # pinned keys of the restricted class
     poll_interval_s: int = 20
     channel: str = ""
@@ -269,6 +270,7 @@ class GrantSettings:
             max_reads=count("max_reads", 1),
             relay_users=_globs(sec.get("relay_users")),
             admin_users=_globs(sec.get("admin_users")),
+            review_users=_globs(sec.get("review_users")),
             recipient_fingerprints=tuple(
                 f.replace(" ", "").upper()
                 for f in _globs(sec.get("recipient_fingerprints"))

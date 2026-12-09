@@ -255,7 +255,9 @@ def test_the_socket_refuses_an_admin_operation_from_a_uid_that_is_not_admin(ge):
     message = {"v": 2, "op": "retire", "agent": "agent-a", "name": "tmp-token"}
     theirs.sendall(json.dumps(message).encode() + b"\n")
     # Act
-    _answer(engine, ours, {"allowed": None, "relay": set(), "admin": {0}})
+    _answer(
+        engine, ours, {"allowed": None, "relay": set(), "admin": {0}, "review": set()}
+    )
     answer = json.loads(theirs.recv(65536))
     ours.close()
     theirs.close()
