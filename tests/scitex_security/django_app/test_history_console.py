@@ -72,10 +72,13 @@ def _exercise_console():
     user_model = get_user_model()
     viewer = user_model.objects.create_user(username="staff", is_staff=True)
     operator = user_model.objects.create_superuser(username="operator")
+    inactive = user_model.objects.create_superuser(username="disabled", is_active=False)
     client = Client()
     assert client.get("/api/history/").status_code == 403
     client.force_login(viewer)
     assert client.get("/").status_code == 403
+    assert client.get("/api/history/").status_code == 403
+    client.force_login(inactive)
     assert client.get("/api/history/").status_code == 403
     client.force_login(operator)
     response = client.get("/api/history/")
