@@ -55,6 +55,23 @@ def test_review_refuses_to_run_with_a_single_configured_factor(stored):
     assert "requires both the request code and TOTP" in refusal
 
 
+def test_review_keeps_the_grant_pending_when_the_authenticator_code_is_wrong(
+    two_factor,
+):
+    # Arrange
+    _, engine, channel, _ = two_factor
+    grant = engine.request("tmp-token", REASON, "2m", CALLER)
+    proof = {
+        "grant_id": grant.id,
+        "request_code": channel.asked[-1].code,
+        "totp": "000000",
+    }
+    # Act
+    answer = review(engine, "review.approve", proof, CALLER)
+    # Assert
+    assert answer["state"] == "pending"
+
+
 @pytest.mark.parametrize("operation", ["read", "put", "revoke", "history"])
 def test_review_socket_role_refuses_other_operations(ge, operation):
     # Arrange
