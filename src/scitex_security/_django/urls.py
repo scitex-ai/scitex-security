@@ -1,9 +1,14 @@
-from django.urls import path
+try:
+    from django.urls import path
+except ImportError as exc:
+    raise ImportError(
+        "Keeper Web support needs Django. Install scitex-security[all]."
+    ) from exc
 
 from .views import history_api, history_view
 
 app_name = "scitex_security_keeper"
 urlpatterns = [
     path("", history_view, name="history"),
-    path("api/history/", history_api, name="history_api"),
+    path("api/snapshots/<slug:snapshot_id>/", history_api, name="history_api"),
 ]

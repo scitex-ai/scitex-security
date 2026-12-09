@@ -23,7 +23,7 @@ to the projection. The keeper's relay accounts cannot request this export.
 Install the package with the `all` extra. Add `scitex_security._django` to
 Django `INSTALLED_APPS` and include `scitex_security._django.urls` at an
 operator path. Enable Django's authentication and session middleware and
-the app-directories template loader. The HTML view and `api/history/`
+the app-directories template loader. The HTML view and `api/snapshots/latest/`
 require an active superuser. Both responses disable caching.
 
 Set `SCITEX_SECURITY_KEEPER_HISTORY_FILE` to a verified projection from
