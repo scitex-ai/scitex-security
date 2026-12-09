@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keeper history</title>
+  <style>
+    body { font: 1rem system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 76rem; }
+    main { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: .6rem; border-bottom: 1px solid #bbb; }
+    time { white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Keeper history</h1>
+    <p>{{ events|length }} of {{ total }} recorded events</p>
+    <table>
+      <thead>
+        <tr><th scope="col">Time (UTC)</th><th scope="col">Event</th><th scope="col">Credential</th><th scope="col">Agent</th><th scope="col">Host</th><th scope="col">Operation</th></tr>
+      </thead>
+      <tbody>
+      {% for item in events %}
+        <tr>
+          <td><time datetime="{{ item.ts }}">{{ item.ts }}</time></td>
+          <td>{{ item.event }}</td>
+          <td>{{ item.name|default:"—" }}</td>
+          <td>{% firstof item.agent item.by_agent "—" %}</td>
+          <td>{{ item.by_host|default:"—" }}</td>
+          <td>{{ item.op|default:"—" }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6">No events recorded.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </main>
+</body>
+</html>

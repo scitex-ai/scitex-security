@@ -205,3 +205,18 @@ load the revocation list; root on the keeper host holds every secret.
 **Downgrade warning:** a keeper older than 0.7 ignores use policies and would
 release use-only secrets through `read-granted`. Never downgrade the keeper
 while use-only secrets are stored.
+
+## Optional operator dashboard
+
+Install the package with the `all` extra. Add `scitex_security._django` to
+Django `INSTALLED_APPS` and include `scitex_security._django.urls` at an
+operator path. Enable Django's authentication and session middleware and
+the app-directories template loader. The HTML view and `api/history/`
+require an active superuser. Both responses disable caching.
+
+Set `SCITEX_SECURITY_KEEPER_HISTORY_FILE` to a verified projection from
+`secret grant-history`. Have the trusted exporter replace the file
+atomically and grant the web process read-only access to that file. Keep
+the Keeper socket, raw audit log, and private credentials outside the
+web process's permissions. Establish an authenticated transfer between
+hosts if the exporter and viewer run on separate hosts.
