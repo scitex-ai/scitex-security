@@ -1,5 +1,5 @@
 ---
-description: Export recent verified Keeper audit events for an operator console.
+description: "[TOPIC] Keeper audit history [DETAILS] Export recent verified audit events for an operator console."
 tags: [scitex-security-grant-history]
 ---
 
