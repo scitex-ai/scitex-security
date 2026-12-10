@@ -53,6 +53,29 @@ Never what the request says. The keeper takes it from the transport:
 The `agent` name in a request is a label the caller chose. It tells requests
 apart and is shown to the operator; access is never decided on it.
 
+## Discovering capabilities
+
+Run `scitex-security secret capabilities --json` from a registered relay host.
+The keeper lists the use-only capabilities that its operator published for
+that relay identity. Listings require no grant. Every use still requires the
+normal request and approval. An older keeper must be upgraded to serve this
+command.
+
+For the keeper configuration, publish a description for each existing
+use-only entry that the named host should discover. List names explicitly.
+Keep descriptions suitable for all agents on that host.
+
+```yaml
+secret_grants:
+  discoverable:
+    compute-example:
+      tmp-service-status: Read the service status through the keeper
+```
+
+An empty result means this relay has no published, available use-only
+entries. Entries hidden from discovery may still be requestable by name under
+`allow` and `deny`.
+
 ## Limits (each refusal is audited)
 
 - Nothing is requestable until its name matches `allow`; `deny` wins.

@@ -55,7 +55,7 @@ from ._use_policy import (
     policy_path,
 )
 
-CLIENT_OPS = ("request", "status", "read", "revoke") + USE_OPS
+CLIENT_OPS = ("request", "capabilities", "status", "read", "revoke") + USE_OPS
 ADMIN_OPS = ("put", "retire", "ssh.krl", "history")
 RETIRED_SUBDIR = ".retired"
 #: The last policy stored for each name; retire and cleanup leave it.
@@ -93,6 +93,23 @@ def _history(engine: GrantEngine, limit: object) -> dict:
             for record in reversed(records)
         ],
     }
+
+
+def _capabilities(engine: GrantEngine, caller: Caller) -> list[dict[str, str]]:
+    """Return published use-only entries for the authenticated relay client."""
+    settings = engine.settings
+    if not caller.client:
+        return []
+    entries = settings.discoverable.get(caller.client, {})
+    capabilities = []
+    with engine.state.locked():
+        for name, description in sorted(entries.items()):
+            if not settings.requestable(name) or not (settings.store / name).is_file():
+                continue
+            policy, _ = load_policy(settings.store, name)
+            if not policy.releasable:
+                capabilities.append({"name": name, "description": description})
+    return capabilities
 
 
 def _public(engine: GrantEngine, grants) -> list:
@@ -336,6 +353,8 @@ def dispatch(
             caller,
         )
         out["grant"] = grant.public(engine.clock())
+    elif op == "capabilities":
+        out["capabilities"] = _capabilities(engine, caller)
     elif op == "status":
         _poll(engine, out)
         everyone = bool(payload.get("everyone")) and admin

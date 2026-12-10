@@ -179,6 +179,42 @@ def _globs(value: Any) -> tuple:
     return tuple(str(v) for v in value)
 
 
+def _discoverable(value: Any) -> dict[str, dict[str, str]]:
+    """Validate the operator-published descriptions for exact relay clients."""
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise SecretError(
+            "secret_grants.discoverable must map relay clients to capabilities"
+        )
+    capabilities = {}
+    for client, entries in value.items():
+        if (
+            not isinstance(client, str)
+            or not client
+            or not isinstance(entries, Mapping)
+        ):
+            raise SecretError(
+                "each discoverable relay client must have a name and a mapping"
+            )
+        published = {}
+        for name, description in entries.items():
+            if not isinstance(name, str) or not isinstance(description, str):
+                raise SecretError(
+                    "discoverable capabilities need a name and a description"
+                )
+            if not description.strip() or not description.isprintable():
+                raise SecretError(
+                    "discoverable capability descriptions must be printable lines"
+                )
+            filename = secret_name(name)
+            if filename in published:
+                raise SecretError(f"duplicate discoverable capability {filename!r}")
+            published[filename] = description.strip()
+        capabilities[client] = published
+    return capabilities
+
+
 @dataclass(frozen=True)
 class GrantSettings:
     """Where grants live and what may be asked for.
@@ -217,6 +253,7 @@ class GrantSettings:
     http_max_response_bytes: int = 4 * 1024 * 1024
     http_timeout_s: int = 20
     max_concurrent_uses: int = 4  # uses running at once, keeper-wide
+    discoverable: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @classmethod
     def load(
@@ -289,6 +326,7 @@ class GrantSettings:
             http_max_response_bytes=count("http_max_response_bytes", 4 * 1024 * 1024),
             http_timeout_s=parse_ttl(sec.get("http_timeout", "20s")),
             max_concurrent_uses=count("max_concurrent_uses", 4),
+            discoverable=_discoverable(sec.get("discoverable")),
         )
 
     def requestable(self, name: str) -> bool:
