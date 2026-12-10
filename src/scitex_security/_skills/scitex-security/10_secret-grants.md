@@ -55,7 +55,7 @@ apart and is shown to the operator; access is never decided on it.
 
 ## Discovering capabilities
 
-Run `scitex-security secret capabilities --json` from a registered relay host.
+Run `scitex-security secret list-capabilities --json` from a registered relay host.
 The keeper lists the use-only capabilities that its operator published for
 that relay identity. Listings require no grant. Every use still requires the
 normal request and approval. An older keeper must be upgraded to serve this

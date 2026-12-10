@@ -205,10 +205,15 @@ def request_cmd(name, reason, ttl, agent, as_json) -> None:
     _STDOUT.emit(grant["id"])
 
 
-@click.command("capabilities")
+@click.command("list-capabilities")
 @click.option("--json", "as_json", is_flag=True, help="Emit capabilities as JSON.")
-def capabilities_cmd(as_json: bool) -> None:
-    """List the Keeper's published use-only capabilities for this host."""
+def list_capabilities_cmd(as_json: bool) -> None:
+    """List the Keeper's published use-only capabilities for this host.
+
+    \b
+    Example:
+      $ scitex-security secret list-capabilities --json
+    """
     try:
         capabilities = keeper()("capabilities")["capabilities"]
     except (SecretError, ConfigError, OSError) as exc:
@@ -468,7 +473,7 @@ def serve_cmd(
 def register(group: click.Group) -> None:
     for command in (
         request_cmd,
-        capabilities_cmd,
+        list_capabilities_cmd,
         status_cmd,
         history_cmd,
         read_cmd,

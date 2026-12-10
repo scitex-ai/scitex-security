@@ -125,7 +125,7 @@ def test_capability_discovery_only_lists_opted_in_use_only_entries_for_calling_h
     client = Remote(keeper, "host-a")
 
     # Act
-    result = client.cli("capabilities", "--json")
+    result = client.cli("list-capabilities", "--json")
 
     # Assert
     reported = (
