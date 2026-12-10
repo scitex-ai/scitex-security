@@ -32,6 +32,7 @@ from _grant_keeper_fixtures import keeper, start_keeper  # noqa: F401
 
 from scitex_security.secret._grant_broker import _answer
 from scitex_security.secret._grant_client import call, relay
+from scitex_security.secret._use_policy import policy_path
 
 REASON = "rotate the dummy record"
 
@@ -84,6 +85,57 @@ def fleet(ge, start_keeper):
     ge.put("tmp-other.gpg")
     keeper = start_keeper("--relay-user", ME)
     return keeper, Remote(keeper, "host-a"), Remote(keeper, "host-b")
+
+
+def test_capability_discovery_only_lists_opted_in_use_only_entries_for_calling_host(
+    ge, start_keeper
+):
+    # Arrange
+    ge.write_config(
+        discoverable={
+            "host-a": {
+                "tmp-token": "Read the dummy service status",
+                "tmp-release": "A release-enabled entry",
+                "tmp-forbidden-token": "A denied entry",
+                "tmp-missing": "An entry with no stored value",
+            },
+            "host-b": {"tmp-other": "Read the other service status"},
+        }
+    )
+    policy = json.dumps(
+        {
+            "release": "never",
+            "http": {
+                "upstream": "https://example.invalid",
+                "header": "Authorization: Bearer {secret}",
+                "allow": ["GET /status"],
+            },
+        }
+    )
+    for name in (
+        "tmp-token.gpg",
+        "tmp-forbidden-token.gpg",
+        "tmp-other.gpg",
+        "tmp-hidden.gpg",
+    ):
+        ge.put(name)
+        policy_path(ge.store, name).write_text(policy)
+    ge.put("tmp-release.gpg")
+    keeper = start_keeper("--relay-user", ME)
+    client = Remote(keeper, "host-a")
+
+    # Act
+    result = client.cli("list-capabilities", "--json")
+
+    # Assert
+    reported = (
+        json.loads(result.stdout) if result.returncode == 0 else result.stderr.decode()
+    )
+    assert (result.returncode, reported, ge.asked()) == (
+        0,
+        [{"name": "tmp-token.gpg", "description": "Read the dummy service status"}],
+        [],
+    )
 
 
 def _approve(keeper, index: int = 0) -> None:
