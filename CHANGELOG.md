@@ -7,6 +7,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-10
+
+### Added
+
+- `secret list-capabilities` lists the use-only capabilities published by the
+  Keeper for the authenticated relay host. Discovery returns a request name
+  and a description and leaves grant approval in the existing request flow.
+  The Keeper and client need this version for discovery.
+
 ## [0.8.1] - 2026-12-09
 
 The v0.8.0 tag did not produce a published package. This release includes its
