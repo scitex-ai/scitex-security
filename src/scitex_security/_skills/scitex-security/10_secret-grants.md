@@ -16,6 +16,7 @@ caller until the grant expires. Every step is audited.
 ```bash
 printf '%s' "$X" | scitex-security secret encrypt --restricted -t dns-admin.gpg
 scitex-security secret request dns-admin --reason "rotate the MX record" --ttl 30m   # stdout: grant id
+scitex-security secret grant-wait <grant-id>    # blocks until answered; exit 0 = approved
 scitex-security secret grant-status [--all] [--everyone] [--json]
 scitex-security secret read-granted dns-admin | consumer --token-stdin               # stdout: the secret
 scitex-security secret revoke dns-admin        # or a grant id; --all --yes; --dry-run
@@ -26,7 +27,7 @@ scitex-security secret retire dns-admin        # close grants, move the cipherte
 
 | State | Entered when | Leaves by |
 |---|---|---|
-| `pending` | `request` sent the operator one question with a one-time code | answer, lapse (`approval_window`), revoke |
+| `pending` | `request` sent the operator one question with a one-time code | answer, lapse (`approval_window`, default 60m), revoke |
 | `approved` | a verified reply whose first line satisfies every approval factor: by default `OK <code> <authenticator code>` | TTL (starts at approval), revoke |
 | `denied` | a verified `NO`, or 3 wrong codes | final |
 | `expired` | not answered in time, or TTL over | final |
@@ -52,6 +53,38 @@ Never what the request says. The keeper takes it from the transport:
 
 The `agent` name in a request is a label the caller chose. It tells requests
 apart and is shown to the operator; access is never decided on it.
+
+## Waiting for the answer
+
+The operator answers from his phone, often many minutes later. Do not poll
+`grant-status` on a long cycle: the grant's time starts at approval, so pick
+it up at once.
+
+```bash
+id=$(scitex-security secret request dns-admin --reason "rotate the MX record")
+scitex-security secret grant-wait "$id" \
+  && scitex-security secret read-granted dns-admin | consumer --token-stdin
+# or in one step:
+scitex-security secret request dns-admin --reason "rotate the MX record" --wait
+```
+
+`grant-wait TARGET` (a grant id, or a secret name = your newest grant for
+it) asks the keeper every `--interval` seconds (default 5, 2 to 300) and
+exits when the grant leaves `pending`:
+
+| Exit | Meaning |
+|---|---|
+| 0 | approved: `read-granted` / `use` works now |
+| 3 | denied (a `NO`, or 3 wrong codes) |
+| 4 | expired (not answered in time, or the granted time is over) |
+| 5 | revoked, or the operator could not be asked |
+| 6 | still pending when `--timeout` ran out (the grant stays open) |
+| 1 | no such grant among yours, or the keeper unreachable for 20 min |
+
+stdout is the final state (`--json`: the grant). Each check is one
+`status` call (through a relay, one SSH connection); the keeper reads its
+mail at most once per `poll_interval` however often it is asked. A short
+keeper outage is ridden out, including the relay client's back-off.
 
 ## Discovering capabilities
 
@@ -80,6 +113,12 @@ entries. Entries hidden from discovery may still be requestable by name under
 
 - Nothing is requestable until its name matches `allow`; `deny` wins.
 - `max_ttl` (default 1h; never above 24h), `default_ttl` 30m.
+- `approval_window` (default 60m; never above 24h): how long a request waits
+  for the operator. The keeper reads its channel once more after the
+  deadline and closes the request only then, up to 2 minutes later, so an
+  answer sent just before the deadline still counts. The authenticator code
+  in the answer must still be within `totp_max_age` when the keeper reads it:
+  that clock starts when the code is shown in his app, not at the request.
 - `max_pending` 1 open question keeper-wide (the authenticator code is not tied
   to one request, so two open questions would let an answer be moved between
   them); `max_pending_per_client` 1; `max_requests_per_hour` 5 per client; one

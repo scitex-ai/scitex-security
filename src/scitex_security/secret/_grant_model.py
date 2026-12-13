@@ -71,6 +71,17 @@ CODE_LENGTH = 8
 MAX_BAD_CODES = 3
 #: A grant never outlives this, whatever the config says.
 HARD_MAX_TTL_S = 24 * 3600
+#: How long a pending request waits for the operator by default. Long
+#: enough for an answer from a phone; the authenticator code in that answer
+#: must still be fresh when the keeper reads it (``totp_max_age``).
+DEFAULT_APPROVAL_WINDOW_S = 60 * 60
+#: A pending request never waits longer than this, whatever the config says.
+HARD_MAX_APPROVAL_WINDOW_S = 24 * 3600
+#: After the answer deadline, the keeper reads its channel once more and only
+#: then closes the request. An answer sent just before the deadline (mail
+#: takes seconds to minutes, the channel is read every ``poll_interval``)
+#: still counts; nothing sent this much later can.
+ANSWER_GRACE_S = 120
 REASON_MIN, REASON_MAX = 10, 160
 
 _TTL_RE = re.compile(r"(\d{1,6})([smh])")
@@ -231,7 +242,7 @@ class GrantSettings:
     deny: tuple = ()
     default_ttl_s: int = 30 * 60
     max_ttl_s: int = 3600
-    approval_window_s: int = 30 * 60
+    approval_window_s: int = DEFAULT_APPROVAL_WINDOW_S
     max_pending: int = 1  # open questions, keeper-wide
     max_pending_per_client: int = 1
     max_requests_per_hour: int = 5  # per client
@@ -300,7 +311,10 @@ class GrantSettings:
             deny=_globs(sec.get("deny")),
             default_ttl_s=parse_ttl(sec.get("default_ttl", "30m")),
             max_ttl_s=min(parse_ttl(sec.get("max_ttl", "1h")), HARD_MAX_TTL_S),
-            approval_window_s=parse_ttl(sec.get("approval_window", "30m")),
+            approval_window_s=min(
+                parse_ttl(sec.get("approval_window", "60m")),
+                HARD_MAX_APPROVAL_WINDOW_S,
+            ),
             max_pending=count("max_pending", 1),
             max_pending_per_client=count("max_pending_per_client", 1),
             max_requests_per_hour=count("max_requests_per_hour", 5),
