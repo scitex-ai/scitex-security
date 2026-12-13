@@ -44,6 +44,7 @@ from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_channel import EVENT_PREFIX, ApprovalChannel, Ask, ChannelError
 from ._grant_factor import ApprovalFactor, load_factors, parse_decision
 from ._grant_model import (
+    ANSWER_GRACE_S,
     APPROVED,
     EXPIRED,
     FAILED,
@@ -112,7 +113,7 @@ class GrantEngine:
 
     def _sweep(self, grants: List[Grant], now: float) -> None:
         for g in grants:
-            if g.state == PENDING and now >= g.ask_deadline:
+            if g.state == PENDING and now >= g.ask_deadline + ANSWER_GRACE_S:
                 self._close(g, EXPIRED, "not answered in time", now)
             elif (
                 g.state == APPROVED and g.expires_at is not None and now >= g.expires_at
@@ -314,18 +315,29 @@ class GrantEngine:
         with self.state.locked():
             now = self.clock()
             grants = self.state.load_all()
-            self._sweep(grants, now)
-            pending = {g.event_id: g for g in grants if g.state == PENDING}
-            if not pending or self.channel is None:
-                return changed
-            if not force and not self._due(time.time()):
-                return changed
-            since = min(g.created_at for g in pending.values()) - 60
-            for reply in self.channel.replies(since):
-                grant = pending.get(reply.event_id)
-                if grant is not None and settle_reply(self, grant, reply, now):
-                    changed.append(grant)
+            try:
+                self._settle(grants, now, force, changed)
+            finally:
+                # Answers first, then lapses: a request is closed as not
+                # answered only after the channel was read past its deadline.
+                self._sweep(grants, now)
         return changed
+
+    def _settle(
+        self, grants: List[Grant], now: float, force: bool, changed: List[Grant]
+    ) -> None:
+        pending = {g.event_id: g for g in grants if g.state == PENDING}
+        if not pending or self.channel is None:
+            return
+        # A request about to lapse is read now, whatever the poll interval.
+        closing = any(now >= g.ask_deadline + ANSWER_GRACE_S for g in pending.values())
+        if not force and not closing and not self._due(time.time()):
+            return
+        since = min(g.created_at for g in pending.values()) - 60
+        for reply in self.channel.replies(since):
+            grant = pending.get(reply.event_id)
+            if grant is not None and settle_reply(self, grant, reply, now):
+                changed.append(grant)
 
     # --------------------------------------------------------------- status
     def status(

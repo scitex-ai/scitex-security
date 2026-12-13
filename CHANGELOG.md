@@ -7,6 +7,39 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-13
+
+### Added
+
+- `secret grant-wait TARGET` and `secret request --wait` block until a
+  grant is approved, denied or closed. They check the keeper every few
+  seconds (`--interval`, default 5 s) and exit with the outcome: 0 approved,
+  3 denied, 4 expired, 5 revoked or failed, 6 still pending at `--timeout`.
+  An approved grant is picked up at once, instead of at the agent's next
+  check minutes later. A short keeper outage, including the relay client's
+  back-off, does not end the wait. The keeper needs no upgrade for this.
+
+### Changed
+
+- A pending request now waits 60 minutes for the operator's answer
+  (`secret_grants.approval_window`, was 30 minutes; capped at 24 hours).
+  Several requests lapsed while the operator answered from his phone.
+  Trade-off: a question stays answerable twice as long. The one-time code,
+  the authenticator code, the single open question keeper-wide and the
+  one pending request per client are unchanged, so one more answer is
+  needed for approval. The keeper-wide limit now holds its slot for up to
+  an hour; an agent that no longer needs the secret should revoke its
+  request.
+- The keeper reads the operator's answers before it closes a request as
+  not answered, and reads them once more after the deadline whatever the
+  poll interval. A request is closed up to 2 minutes after the deadline.
+  Before, an answer sent just before the deadline was lost when the next
+  mail read came after it. Trade-off: an answer that arrives within those
+  2 minutes still approves; it still needs a fresh authenticator code.
+- The authenticator window is unchanged (5 minutes back from when the
+  keeper reads the answer, one step ahead). The 60-minute answer window
+  does not lengthen it: the 6 digits must be from the moment of replying.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added

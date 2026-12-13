@@ -44,6 +44,7 @@ signatures.
 - [12_agent-blind-use.md](12_agent-blind-use.md) — agent-blind use: use-only secrets with a use policy; `secret exec-http` / `serve-proxy` (key-injecting proxy) and `secret login-ssh` / `sign-ssh-key` (SSH CA certificates); approval text, keeper settings, audit
 - [13_agent-blind-ssh.md](13_agent-blind-ssh.md) — agent-blind SSH: storing a CA (`ssh_cert`: principals, validity, force_command), target sshd setup, revocation list (`secret fetch-ssh-krl`)
 - [14_grant-history.md](14_grant-history.md) — verified audit history export for operators
+- [15_grant-wait.md](15_grant-wait.md) — waiting for an answer: `secret grant-wait`, `request --wait`, exit codes
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables
