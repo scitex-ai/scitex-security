@@ -180,7 +180,8 @@ def test_the_wait_rides_out_a_short_keeper_outage():
 def test_the_wait_gives_up_when_the_keeper_stays_unreachable():
     # Arrange
     keeper = _Keeper(["pending"], down=10 * ERROR_PATIENCE_S)
-    # Act / Assert
+    # Act
+    # Assert
     with pytest.raises(SecretError, match="did not answer"):
         wait_for_grant(
             keeper, "g-1", interval_s=5, clock=keeper.clock, sleep=keeper.sleep
