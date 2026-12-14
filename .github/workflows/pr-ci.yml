@@ -6,7 +6,7 @@ name: pr-ci
 # in release-ci.yml.
 #
 # L1 concurrency — cancel superseded PR runs.
-# L3 path filters — skip docs/skills/examples/markdown-only PRs.
+# L3 path filters — validate the root README along with code changes.
 # L4 conditional matrix — full ["3.11", "3.12", "3.13"] on PR (this trigger).
 # L5a uv-managed Python (`uv python install` + `uv venv --python`) so the
 #     matrix leg is not bound to the runner's system Python.
@@ -16,14 +16,16 @@ name: pr-ci
 on:
   pull_request:
     branches: [main, develop]
-    paths-ignore:
-      - 'docs/**'
-      - '_skills/**'
-      - 'examples/**'
-      - '**.md'
-      - 'CHANGELOG.*'
-      - '.github/CODEOWNERS'
-      - '.github/ISSUE_TEMPLATE/**'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!_skills/**'
+      - '!examples/**'
+      - '!**.md'
+      - '!CHANGELOG.*'
+      - '!.github/CODEOWNERS'
+      - '!.github/ISSUE_TEMPLATE/**'
+      - 'README.md'
   workflow_dispatch:
 
 concurrency:
