@@ -16,6 +16,30 @@ scitex-security --help
 | `scitex-security check <repo>` | Check Dependabot / CodeQL / secret-scanning alerts |
 | `scitex-security check <repo> --save` | Save report to `~/.scitex/security/runtime/` |
 | `scitex-security show-latest` | Print most recent saved report |
+| `scitex-security domains list-candidates <domain>` | List generated look-alike names (offline) |
+| `scitex-security domains watch <domain>...` | Probe look-alikes; report; exit 1 on new events |
+| `scitex-security domains watch <domain>... --notify` | Also mail new events (scitex-notification `ops` profile) |
+| `scitex-security redact SOURCE` | Mask secrets in a file or `-` (stdin) (gitleaks + exact credential env values) |
+| `scitex-security redact - --hook claude-post-tool-use` | Claude Code PostToolUse hook: emit `updatedToolOutput` |
+| `scitex-security rotate-credential PAYLOAD VARS [--dry-run]` | Operator-run rotation inside a signed encrypted payload |
+| `scitex-security secret encrypt -t NAME.gpg [-f FILE]` | Store a secret (stdin / 0600 file / hidden prompt) for every recipient host |
+| `scitex-security secret decrypt -t TARGET [-y] [-o FILE \| --force-tty]` | Print the secret byte-exact (stdout) or write a fresh 0600 file |
+| `scitex-security secret list [PATTERN] [-a]` | List store targets (stderr) |
+| `scitex-security secret list-recipients` | Recipient hosts and fingerprints |
+| `scitex-security secret encrypt --restricted -t NAME.gpg [--replace]` | Store a restricted secret (keeper key only; no host key) |
+| `scitex-security secret request NAME --reason TEXT [--ttl 30m]` | Ask the operator for a restricted secret; stdout is the grant id |
+| `scitex-security secret grant-status [--all] [--everyone] [--json]` | Grants and the time left (reads the operator's answers first) |
+| `scitex-security secret read-granted NAME` | Print the secret byte-exact while the caller's grant is approved |
+| `scitex-security secret revoke [GRANT\|NAME] [--all --yes] [--dry-run]` | Close live grants now |
+| `scitex-security secret retire NAME` | Close a restricted secret's grants and set its ciphertext aside |
+| `scitex-security secret serve-grants --socket PATH [--allow-uid N] [--dry-run]` | Run the grant keeper (as a dedicated account) |
+| `scitex-security secret enroll-totp [--confirm CODE] [--replace] [--dry-run]` | Enrol the operator's authenticator app on the keeper (QR code on the terminal, once) |
+| `scitex-security secret encrypt --restricted -t NAME.gpg --policy FILE` | Store a restricted secret with its use policy (use only by default) |
+| `scitex-security secret exec-http NAME METHOD PATH [-H ...] [--data-file F]` | One HTTP request; the keeper adds the credential (body on stdout) |
+| `scitex-security secret serve-proxy NAME [--tcp]` | Local endpoint forwarding through the keeper: a Unix socket answering only your user (or loopback TCP with a key header) |
+| `scitex-security secret login-ssh NAME -- [ssh args]` | ssh with a throwaway key and a short-lived certificate from the keeper |
+| `scitex-security secret sign-ssh-key NAME KEY.pub` | Print a short-lived certificate for your own public key |
+| `scitex-security secret relay-grants --socket PATH` | SSH forced command: carry one request line to the keeper's socket |
 | `scitex-security list-python-apis` | List public Python API surface |
 | `scitex-security skills list` | List bundled agent skill files |
 | `scitex-security skills install` | Install skills into `~/.scitex/dev/skills/` |

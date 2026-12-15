@@ -11,18 +11,20 @@ module namespace with the ``swap_attrs`` context manager from
 ``tests/_helpers.py``. Each test asserts exactly one property.
 """
 
+import os
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
-
 from _helpers import (
     FakeAlertFn,
     FakeFormatReport,
     FakeLatestPath,
     FakeSavePath,
     swap_attrs,
+    unsearchable_cwd,
 )
+from click.testing import CliRunner
+
 from scitex_security import cli as cli_module
 from scitex_security.cli import main
 from scitex_security.github import GitHubSecurityError
@@ -128,7 +130,14 @@ class TestCheckCommand:
         ):
             CliRunner().invoke(
                 main,
-                ["github", "check", "owner/repo", "--save", "--output-dir", "/custom/dir"],
+                [
+                    "github",
+                    "check",
+                    "owner/repo",
+                    "--save",
+                    "--output-dir",
+                    "/custom/dir",
+                ],
             )
         # Assert — save_fn signature: (alerts, output_dir, create_symlink)
         assert save_fn.calls[0][1] == Path("/custom/dir")
@@ -309,3 +318,28 @@ if __name__ == "__main__":
     import os
 
     pytest.main([os.path.abspath(__file__)])
+
+
+# ---------------------------------------------------------------------------
+# a service account run from a directory it cannot search
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_secret_command_runs_from_an_unsearchable_cwd(tmp_path):
+    # Arrange: no explicit config, no keeper settings; state under tmp_path
+    env = {
+        "SCITEX_DIR": str(tmp_path / "scitex"),
+        "SCITEX_SECURITY_HOME": None,
+        "SCITEX_SECURITY_CONFIG": None,
+        "SCITEX_SECURITY_GRANTS_SOCKET": None,
+        "SCITEX_SECURITY_GRANTS_RELAY": None,
+        "SCITEX_SECURITY_GRANTS_DIR": None,
+    }
+    # Act
+    with unsearchable_cwd(tmp_path, "cwd"):
+        result = CliRunner().invoke(
+            main, ["secret", "enroll-totp", "--dry-run"], env=env
+        )
+    # Assert
+    assert (result.exit_code, "authenticator: absent" in result.output) == (0, True)

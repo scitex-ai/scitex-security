@@ -2,11 +2,11 @@
 
 <p align="center">
   <a href="https://scitex.ai">
-    <img src="docs/scitex-logo-blue-cropped.png" alt="SciTeX" width="400">
+    <img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="80">
   </a>
 </p>
 
-<p align="center"><b>GitHub security-alert utilities — Dependabot, secret scanning, code scanning. Pure stdlib + `gh` subprocess, zero scitex.* runtime deps.</b></p>
+<p align="center"><b>Security checks for the SciTeX ecosystem: GitHub alerts (Dependabot, secret scanning, code scanning), a bandit / shellcheck / pip-audit sweep, and a look-alike domain watch.</b></p>
 
 <p align="center">
   <a href="https://scitex-security.readthedocs.io/">Full Documentation</a> · <code>uv pip install scitex-security[all]</code>
@@ -92,6 +92,70 @@ scitex-security show-latest --security-dir ~/.scitex/security/runtime
 
 </details>
 
+## Look-alike domain watch
+
+Finds registered typo / homograph (e.g. Cyrillic `с` for Latin `c`) /
+TLD-swap / affix look-alikes of a domain you own, with their MX records
+(can they send mail as you?), Certificate Transparency certificates and
+RDAP registration dates. Remembers what it saw and alerts only on new
+registrations, new MX records and new certificates.
+
+```bash
+scitex-security domains list-candidates example.org          # offline: what would be checked
+scitex-security domains watch example.org example.net   # table of registered look-alikes
+scitex-security domains watch example.org --notify      # + mail new events (pip install 'scitex-security[notify]')
+```
+
+```python
+from scitex_security.domains import watch_domains
+
+result = watch_domains(["example.org"])
+for report in result["reports"]:
+    print(report.domain, [(h["risk"], h["name"], h["mx"]) for h in report.hits])
+```
+
+Daily systemd user units: [`examples/systemd/`](examples/systemd/).
+
+## Password store
+
+A GPG store encrypted to every recipient host's public key. stdout is the
+secret only (byte-exact), every diagnostic goes to stderr, and a secret never
+appears on a command line.
+
+```bash
+printf '%s' "$X" | scitex-security secret encrypt -t service.gpg   # or -f FILE (chmod 600)
+PW="$(scitex-security secret decrypt -t service.gpg)"
+scitex-security secret decrypt -t service -o ~/.private/service.secret  # fresh 0600 file
+scitex-security secret list [PATTERN] [-a]
+scitex-security secret list-recipients
+```
+
+Store: `$PW_DIR` (exclusive) or `~/.pw`; recipients:
+`$PW_REPO/src/.gnupg.d/<host>/fingerprint`. See the `09_password-store` skill.
+
+### Just-in-time grants
+
+> **Deployment note.** Agent-blind use is a trust boundary only when the keeper runs as a different uid than agents and agents cannot sudo/docker to it (e.g. a separate host); on a shared-uid host it prevents accidental exposure only.
+
+A restricted secret is encrypted only to a keeper's key, not to the host
+keys. An agent asks for it with a reason and a duration, the operator
+approves by a verified reply carrying a one-time code, and the keeper
+releases it to that caller until the grant expires. Every step is audited.
+
+```bash
+printf '%s' "$X" | scitex-security secret encrypt --restricted -t dns-admin.gpg
+scitex-security secret request dns-admin --reason "rotate the MX record" --ttl 30m
+scitex-security secret grant-status
+scitex-security secret read-granted dns-admin | consumer --token-stdin
+scitex-security secret revoke dns-admin
+```
+
+The keeper is `scitex-security secret serve-grants`, run as a dedicated
+account ([`examples/systemd/`](examples/systemd/)). Without it the caller is
+its own keeper, which records and expires grants but is not a barrier. See
+the `10_secret-grants` skill for limits, approval channels and what this
+does not protect against.
+
 ## Demo
 
 ```mermaid
@@ -128,8 +192,8 @@ Alert output precedence: `--output-dir` / `--security-dir` → `$SCITEX_SECURITY
 
 ## Status
 
-Standalone fork of `scitex.security`. Pure stdlib + `gh` CLI subprocess —
-zero scitex.* runtime deps. Umbrella `scitex.security` import path is
+Standalone fork of `scitex.security`. Runtime deps: click, dnspython,
+scitex-logging (+ `gh` CLI; scitex-notification for `[notify]`). Umbrella `scitex.security` import path is
 preserved via a `sys.modules`-alias bridge.
 
 ## Part of SciTeX
