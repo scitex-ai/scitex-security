@@ -7,6 +7,230 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-13
+
+### Added
+
+- `secret grant-wait TARGET` and `secret request --wait` block until a
+  grant is approved, denied or closed. They check the keeper every few
+  seconds (`--interval`, default 5 s) and exit with the outcome: 0 approved,
+  3 denied, 4 expired, 5 revoked or failed, 6 still pending at `--timeout`.
+  An approved grant is picked up at once, instead of at the agent's next
+  check minutes later. A short keeper outage, including the relay client's
+  back-off, does not end the wait. The keeper needs no upgrade for this.
+
+### Changed
+
+- A pending request now waits 60 minutes for the operator's answer
+  (`secret_grants.approval_window`, was 30 minutes; capped at 24 hours).
+  Several requests lapsed while the operator answered from his phone.
+  Trade-off: a question stays answerable twice as long. The one-time code,
+  the authenticator code, the single open question keeper-wide and the
+  one pending request per client are unchanged, so one more answer is
+  needed for approval. The keeper-wide limit now holds its slot for up to
+  an hour; an agent that no longer needs the secret should revoke its
+  request.
+- The keeper reads the operator's answers before it closes a request as
+  not answered, and reads them once more after the deadline whatever the
+  poll interval. A request is closed up to 2 minutes after the deadline.
+  Before, an answer sent just before the deadline was lost when the next
+  mail read came after it. Trade-off: an answer that arrives within those
+  2 minutes still approves; it still needs a fresh authenticator code.
+- The authenticator window is unchanged (5 minutes back from when the
+  keeper reads the answer, one step ahead). The 60-minute answer window
+  does not lengthen it: the 6 digits must be from the moment of replying.
+
+## [0.9.0] - 2026-12-10
+
+### Added
+
+- `secret list-capabilities` lists the use-only capabilities published by the
+  Keeper for the authenticated relay host. Discovery returns a request name
+  and a description and leaves grant approval in the existing request flow.
+  The Keeper and client need this version for discovery.
+
+## [0.8.1] - 2026-12-09
+
+The v0.8.0 tag did not produce a published package. This release includes its
+Keeper console and relay changes.
+
+### Added
+
+- On the Keeper host, `secret grant-history` verifies the audit chain and
+  exports recent grant events for operator review.
+- The optional Django console shows grant history and pending approvals. Its
+  session-authenticated API provides recent events, pending requests, and
+  approval submission.
+- A dedicated Unix review role lists pending requests and submits approval
+  proofs. Keeper verifies the original email challenge and TOTP, and logs
+  the reviewing operator without recording either code.
+
+### Fixed
+
+- Verify the Keeper's protection against same-user reads and core dumps on
+  native Linux and in rootless containers.
+- The relay client backs off from a keeper it cannot reach. A transport failure (no answer and ssh's exit status 255: refused, reset, throttled) is retried at most 3 times in all, after exponential delays with full jitter (2 s base, 30 s cap). After a failed call, later calls of the same user wait out a cool-down that doubles per failed call (30 s up to 15 min) and fail fast without connecting; the first answer from the keeper, a refusal included, clears it. State: `<security root>/relay-backoff.json` (0600, times and a count only). Why: fleet hosts often share one address, and sshd's per-source penalties (`PerSourcePenalties`) refuse that address after a few failed logins, so one agent's retry loop could lock every host out of the keeper. A refusal by the keeper is never retried.
+- The client half of `_grant_broker` (`call`, `call_relay`, the relay's forced command `relay`) moved to `secret/_grant_client.py`; the old import path still works.
+
+## [0.7.0] - 2026-12-07
+
+### Added (0.7.0: agent-blind use; protocol 2)
+
+- Use policies for restricted secrets (`secret encrypt --restricted --policy FILE`): declared by the administrator, checked and kept by the keeper, quoted in the approval question, pinned by SHA-256 in each grant. A secret with a declared use is use-only by default: the keeper refuses to release it. Replacing a value without `--policy` keeps its policy. Secrets without a policy behave as before.
+- Key-injecting HTTP proxy (`http.forward`; `secret exec-http`, `secret serve-proxy`): the keeper adds the credential and forwards one request to the single https upstream of the policy, within its `METHOD /path` allow-list, over verified TLS to an address resolved once and checked to be public; redirects are not followed; echoes of the credential are removed and response headers are allow-listed; size and time limits. Keeper settings `upstream_ca_file`, `upstream_private_ok`, `http_timeout`, `http_max_request_bytes`, `http_max_response_bytes`.
+- SSH certificates (`ssh.certify`; `secret login-ssh`, `secret sign-ssh-key`): the keeper signs a throwaway public key with a CA key it holds, for the policy's principals only, valid minutes and never past the grant, with no extensions unless listed. The CA key is never written to disk or returned.
+- `scitex_security.secret.use` (`request`, `status`, `revoke`, `http`, `ssh`, `ssh_certificate`) and `NoGrantError`; uses without a grant exit 3.
+- Relay/socket protocol version 2. A version 1 request is refused with a note naming the side to update; keeper and clients must be updated together.
+- Hardening after review: request paths are brought to one canonical form (paths an upstream could read differently are refused) and optional query-parameter rules; `**` rules need `allow_broad: true`; responses with any content or transfer coding, or compressed content, are refused, and the echo scan covers many more encodings and partial tokens; `serve-proxy` answers only its owner (key in the base URL, own Host, same Unix user); each keeper connection runs on its own thread with per-grant and keeper-wide use limits, and resolving counts against the deadline; the approval question says RELEASE or USE ONLY on its first line; SSH certificates default to 2 minutes, `force_command` is available, and `secret fetch-ssh-krl` produces a revocation list; the keeper disables core dumps and is not dumpable; RSA keys under 2048 bits are refused.
+- Second review round, design changes: a use returns by default only the status and allow-listed headers; the policy's `response` declares more (`json_fields` with listed plain fields, or `body`, which the question flags as "the agent sees the full reply"); a reply holding the credential or compressed data anywhere is refused whole, never redacted. `serve-proxy` serves a Unix socket in a 0700 directory checked by the kernel (`--tcp` needs a key header from a 0600 file; no key in URLs). With `force_command`, SSH extensions need `allow_extensions_with_command` and are listed in the question. The keeper keeps connections reserved for administrators, caps connections per user and drops clients that send nothing. Method-override headers and body fields are refused; IPv4-translated and multicast addresses refused; a re-stored name keeps its last policy even after retired files are cleaned up; the private ssh-agent is killed as soon as a signature returns.
+- **Downgrade warning**: a keeper older than this release ignores use policies and would release use-only secrets. Do not downgrade the keeper while use-only secrets are stored.
+- **Deployment note**: Agent-blind use is a trust boundary only when the keeper runs as a different uid than agents and agents cannot sudo/docker to it (e.g. a separate host); on a shared-uid host it prevents accidental exposure only.
+
+## [0.6.2] - 2026-12-07
+
+### Fixed (0.6.2)
+
+- A command run from a directory the process cannot search (a service account below another user's mode-700 home, or a deleted cwd) no longer fails with `Permission denied: '<dir>/.git'`. The upward `.git` walks (config project scope, local-state project root, the keyring-in-checkout check) treat an unreadable directory as holding no `.git` and go on, so the user scope applies.
+- `secret enroll-totp` runs on a keeper whose config names its socket (`secret_grants.socket`). It is refused only on a client: a relay is configured, or a socket is configured with no approval `channel`.
+
+### Fixed (0.6.1)
+
+- `credentials approve` / `put` / `remove`: the new manifest generation carries the full UTC timestamp (`YYYYMMDDTHHMMSSZ-<local>-approve`, `YYYYMMDDTHHMMSSZ-remove-<n>`) instead of only the day, so a second approval (or removal) on the same UTC day no longer aborts with "the generation must change". Host-side checks only compare generations for inequality, and the installer's `history/<generation>/` name keeps the new form unchanged; hosts need no update first.
+
+### Added (0.6.0)
+
+- Approval factors for secret grants (`secret_grants.factors`, default `[code, totp]`). An answer must satisfy every factor. `totp` is a 6-digit code from the operator's authenticator app (RFC 6238): `secret enroll-totp` creates the secret on the keeper and shows it once as a QR code, `--confirm CODE` activates it. A step is accepted once and only if newer than every earlier one; five wrong codes in ten minutes lock the factor. The approval answer becomes `OK <code> <authenticator code>`, so reading or forging the operator's mail no longer approves. Other factors plug in as `package.module:factory`.
+- `mail` approval channel: the keeper sends the question and reads the answers itself, from a mailbox of its own, over SMTP and IMAP (standard library, provider-neutral, mailbox opened read-only). A reply counts only when threaded by Message-ID to a question the keeper sent, from the operator alone, to the keeper's mailbox, with dkim or dmarc pass and no failure. English and Japanese question texts.
+- Approval answers typed on a Japanese keyboard (full-width letters and digits, 「」 brackets, dash look-alikes) are read like their ASCII form.
+- `scitex-security[keeper]` extra (`segno`, pure Python): `secret enroll-totp` draws the QR code itself, so the keeper host needs no QR system package; `qrencode` remains the fallback.
+- Security review fixes before first release. A relay misconfiguration fails closed: the keeper refuses a `client` name from an account that is not in `relay_users`, and `relay-grants` passes an answer on only when the keeper bound the request to its `--client`. A caller's identity is taken from the transport, never from the request: `relay-grants --client NAME` (fixed per SSH key) is written on every relayed request and grants are bound to it; a local caller is bound to its Unix user. The relay and the keeper pass only request / grant-status / read-granted / revoke-own for clients; storing, replacing and retiring secrets and revoking everything are for administrators on the keeper host (`relay_users`, `admin_users`). A grant records the SHA-256 of the stored ciphertext when asked and is void if it changed; by default it releases once (`max_reads`). Stored ciphertexts must be encrypted to exactly the pinned keys (`recipient_fingerprints`). One open question keeper-wide by default; hourly limits per client. The authenticator locks after ten wrong codes in a day until `enroll-totp --unlock`, and the operator is told. The mail channel runs only with the `totp` factor, ignores `Authentication-Results` unless a trusted server is named, and looks answers up by its own Message-IDs. The command channel needs `trust_command_verified: true`. Secrets are decrypted into memory with a size limit, not into a file. The keeper verifies its audit log at start.
+- Remote keeper: `secret relay-grants --socket PATH` (an SSH forced command that carries one request line) and `secret_grants.relay` / `SCITEX_SECURITY_GRANTS_RELAY` on clients.
+- Just-in-time secret grants. `secret encrypt --restricted` stores a secret encrypted only to a keeper's key (no host key). `secret request NAME --reason ... --ttl 30m` opens a pending grant and asks the operator one question with a one-time code; a verified reply whose first line is `OK <code>` approves it; `secret read-granted NAME` prints the secret only to the caller that asked, until the grant expires; `secret grant-status`, `secret revoke`, `secret retire`. Nothing is requestable until listed in `secret_grants.allow`; open questions and requests per hour are capped per Unix user.
+- `secret serve-grants`: the grant keeper on a Unix socket, to be run as a dedicated account that alone holds the restricted key. The caller's Unix user comes from the kernel (`SO_PEERCRED`). Without a socket the caller is its own keeper (bookkeeping, not a barrier).
+- Approval channels as plug-ins (contract version 1: `ask`, `replies`): the built-in `command` channel runs two configured programs; any other channel is named `package.module:factory`.
+- Audit log `grants/audit.jsonl`: one hash-chained record per event; never a code or a secret.
+- `scitex_security.secret.encrypt(..., recipient_dir=...)` and `recipients(directory=...)`.
+- `examples/systemd/scitex-security-grants.service`.
+
+### Added (0.5.0)
+
+- `secret` noun and `scitex_security.secret`: the GPG password store moved in from the `encrypt.sh` / `decrypt.sh` shell tools, which become thin wrappers. `secret encrypt -t NAME.gpg [-f FILE] [--allow-loose-perms]`, `secret decrypt -t TARGET [-y] [-a] [-o FILE | --force-tty]`, `secret list [PATTERN] [-a]`, `secret list-recipients`. Same contract: stdout is the secret only (byte-exact) or the `-o` path, diagnostics on stderr, non-zero exit on failure; no secret on argv; recipient-list encryption verified by packet count and round trip; `.bak` restored on failure. Fallback stores/repos come from `SCITEX_SECURITY_SECRET_FALLBACK_{STORES,REPOS}` or the `secret` config section; nothing fleet-specific is built in.
+
+### Added (0.4.4)
+
+- `credentials check PAYLOAD --value-stdin`: test a value before it is stored (login only; nothing sent).
+- `credentials put PAYLOAD --value-stdin`: encrypt a new value (stdin only) to the reference payload's recipients with an exact round trip, then approve it fleet-wide.
+- `credentials remove PAYLOAD...`: sign and install the manifest without those entries (new generation; installer delta mode `remove`); provider accounts are not touched.
+
+### Fixed (0.4.3)
+
+- `tidy-history` runs the verifier with the configured `python` (default `/usr/bin/python3`), not a hardcoded path; 0.4.2 was tagged but not published (its release container has no `/usr/bin/python3`).
+
+### Changed (0.4.2)
+
+- Installer: the previous manifest and signature are kept under `<trust_dir>/history/<previous generation>/` (root-owned, 0755), not `/var/backups`; legacy `*.prev-<tag>` files are moved to `history/legacy-<tag>/` on every install.
+- `credentials tidy-history [--dry-run]`: the same tidy as a stand-alone run on every host, followed by a reference-payload verification.
+
+### Fixed
+
+- 0.4.1: credentials tests that need real GPG keys skip, with that reason, where no `gpg` binary exists (the release container); the PR matrix still runs them. 0.4.0 was tagged but never published.
+
+### Added
+
+- **`scitex-security credentials`**: audit and rotation of the signed credential store.
+  - `status [NAMES] [--hosts] [--json]`: store copy vs installed manifest vs
+    committed copy, per host, by hash only.
+  - `check PAYLOAD`: login-only test with the verifier-released value (IMAP
+    `LOGIN`/`LOGOUT`, SMTP `AUTH`/`QUIT`; nothing sent); prints `OK` /
+    `AUTH-FAIL`, never the value.
+  - `approve PAYLOAD --ciphertext F --sha256 H`: approve an already-encrypted
+    value (pinned hash, reference-recipient and clean-decrypt checks; manifest
+    hash replacement plus a new generation; typed `install` or logged `--yes`;
+    signed by the pinned issuer; installed on every host with rollback).
+  - `rotate`: the `rotate-credential` flow under the group.
+  - `migrate-layout --dry-run`: plan for `$SCITEX_SECURITY_HOME/{store,runtime}`.
+  - The per-host installer takes a mode (`add` / `replace`) and a reference
+    payload; both delta rules are shared with the Python checks.
+  - `$SCITEX_SECURITY_HOME` is the user-side root (config chain included).
+- **Secret redaction** (`scitex-security redact SOURCE`, `redact_text`,
+  `build_redactor`). Detection is gitleaks (`gitleaks stdin`, maintained
+  upstream rules; packaged `_redact/gitleaks.toml` with `[extend]
+  useDefault = true`, overridable with `--config` or `redact.gitleaks_config`
+  in the config chain) together with the exact live values of
+  credential-named env vars, whatever their format. Text mode filters a file
+  or `-` (stdin) to stdout. `--hook claude-post-tool-use` implements the Claude Code
+  PostToolUse contract (`hookSpecificOutput.updatedToolOutput` for Bash
+  stdout/stderr). Per-tool adapters let Read/Grep/WebFetch be added later.
+  When gitleaks is missing or fails, exact-value redaction still runs and a
+  warning is emitted; it never fails open silently. This responds to the
+  2026-11-28 incident in which a fine-grained GitHub PAT got past a
+  hand-written pattern list.
+- **Operator-run credential rotation** (`scitex-security rotate-credential
+  PAYLOAD VARS [--dry-run]`), ported from the unversioned controller tool.
+  The value comes from a hidden `/dev/tty` prompt only. The work runs in an
+  isolated `python -I` worker that reports to the launcher through JSON
+  events carrying names, statuses and hashes. The worker proves that only
+  the named variables changed in a clean bash, re-encrypts to the same
+  recipients, builds the installed manifest plus exactly one entry, and asks
+  for a typed `install` confirmation before signing. It then installs on
+  every configured host, skipping hosts without the trust dir and reporting
+  why, and opens a dotfiles PR. Hosts, controller, issuer fingerprint, paths
+  and GitHub-token routing are config (`rotate_credential:`); no fleet facts
+  are hardcoded.
+- SciTeX config chain loader (`--config` → `$SCITEX_SECURITY_CONFIG` →
+  `<project>/.scitex/security/config.yaml` → `~/.scitex/security/config.yaml`);
+  new dependency `pyyaml`.
+
+## [0.3.1] — 2026-11-27
+
+First published release of the 0.3 line; contents are those of 0.3.0 below.
+
+### Fixed
+
+- Release pipeline: the tag workflow's `.github/ci` scripts were stale and
+  demanded an apptainer shim path the current org runners do not have, so
+  every test leg of the v0.3.0 tag failed before building. **0.3.0 was never
+  published to PyPI.** Ported the host-agnostic SIF release scripts and
+  workflow scitex-notification releases with (apptainer from the shim or
+  PATH, job-owned scratch, image verified by the new repo variable
+  `SCITEX_CI_SIF_SHA256`).
+
+## [0.3.0] — 2026-11-27
+
+### Added
+
+- **Look-alike domain watch** (`scitex_security.domains`,
+  `scitex-security domains {list-candidates,watch}`). Generates typo
+  (omission, repetition, transposition, adjacent-key), homoglyph / IDN
+  (Cyrillic, Greek, accented Latin, ASCII `rn`/`m` etc., punycode forms),
+  TLD-swap, hyphenation and prefix/suffix look-alikes of a domain; probes
+  A/AAAA/MX/NS (dnspython), searches Certificate Transparency (crt.sh,
+  cached and spaced) and RDAP registration dates (IANA bootstrap, direct to
+  each registry). State per domain under `$SCITEX_DIR/security/domains/`;
+  only new registrations, new MX records and new certificates raise events,
+  the first run is a baseline. `--notify` mails one scitex-notification
+  `notice` per run via the `ops` profile, at most once per 6 h per host;
+  undelivered events stay pending. Daily systemd user units in
+  `examples/systemd/`.
+- Optional extra `notify` (`scitex-notification>=0.3.2`).
+
+### Changed
+
+- New runtime dependency `dnspython>=2.4` (pure Python) for MX/NS lookups.
+- Package diagnostics use `scitex-logging` instead of stdlib `logging`
+  (PS-220); new runtime dependency `scitex-logging>=0.2.1`.
+- CI: `ci.yml` is now the canonical org-reusable caller, so it publishes the
+  `pytest-matrix / ...` contexts branch protection already requires (the old
+  local jobs published unprefixed names, so required checks never arrived).
+  `cla.yml` calls the org CLA workflow; the local copy stored signatures on a
+  `cla-signatures` branch that does not exist, failing every PR.
+- `.scitex/security/runtime/` is ignored, not tracked (PS-234).
+
+### Fixed
+
+- `pyproject.toml` carried a stray `dependencies` key under
+  `[tool.scitex-linter]`, which made the scitex-dev linter crash on load.
+
 ## [0.2.0] — 2026-06-07 (UNIFIED SURVIVOR per ADR-0002)
 
 This release is the **unified** scitex-security: the GitHub-alerts
