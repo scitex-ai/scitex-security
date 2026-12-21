@@ -11,6 +11,46 @@ The user-facing flow (request, read, revoke, limits, factors) is in
 [10_secret-grants.md](10_secret-grants.md). This leaf is for whoever runs the
 keeper.
 
+## Operator commands on the keeper host (`keeper`)
+
+The operator uses only these, as root or as himself, on the keeper host:
+
+```bash
+scitex-security keeper status          # 状態を見る / keeper status
+scitex-security keeper list            # 保管中の秘密 / stored secrets
+scitex-security keeper add NAME        # 秘密を保管 / store a secret
+scitex-security keeper grants          # 貸出の状況 / current grants
+scitex-security keeper allow PATTERN   # 貸出可にする / make lendable
+```
+
+Nothing to remember: the unit (`scitex-security-keeper.service`, or the
+original `scitex-security-grants.service`) is read with `systemctl cat` for its
+`User=`, venv (`ExecStart=`), `--socket` and `Environment=`; the account's home
+comes from the password database; config is `<home>/.scitex/security/config.yaml`
+and the store `<home>/.scitex/security/restricted/store` (or what the config
+says). A command needing the keeper's files re-runs itself as that account:
+`sudo -u <user> -H <venv>/bin/scitex-security keeper ...` (an argv list).
+
+- `list` shows names, dates and sizes (never contents) and 貸出可/不可 under
+  the current `allow`/`deny`. `add NAME` is `secret encrypt --restricted -t
+  NAME.gpg` (hidden prompt, or stdin; `--replace`) and prints the exact
+  `keeper allow NAME` when no pattern matches.
+- `allow` alone prints allow/deny. `allow PATTERN` / `allow --remove PATTERN`
+  edit `secret_grants.allow` (other keys kept; atomic; mode and owner kept;
+  previous text in `config.yaml.prev`, since comments are not kept), then
+  restart the unit when run as root, else print the one restart command.
+- `login-guide --install` writes `/etc/profile.d/scitex-security-keeper.sh`,
+  which prints the five lines above at every interactive login (root's too).
+- `migrate-names` (dry run by default; `--apply` as root) renames the account
+  `scitex-grants` to `scitex-security` and the unit to
+  `scitex-security-keeper.service`: new system account in the same socket
+  group (clients keep access), `/opt` and `/var/lib` dirs moved and chowned,
+  venv script paths, the keeper config and relay `authorized_keys` rewritten
+  (each kept as `.pre-migrate`), new unit written, old one disabled, new one
+  started and verified active. A rollback note goes to
+  `/root/scitex-security-keeper-migrate-rollback.txt`; `userdel scitex-grants`
+  and removing the old unit file stay manual steps.
+
 ## Keeper
 
 ```bash

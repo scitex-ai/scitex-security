@@ -7,6 +7,39 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
+### Added
+
+- `scitex-security keeper ...`: the operator's commands on the keeper host,
+  with nothing to remember (no `sudo -u`, no venv path, no config path).
+  The deployment is found from the systemd unit (`User=`, `ExecStart=` venv,
+  `--socket`, `Environment=`) and the account's home; both the new names
+  (`scitex-security`, `scitex-security-keeper.service`) and the original
+  ones (`scitex-grants`, `scitex-security-grants.service`) are recognised.
+  A command that needs the keeper's files re-runs itself as the keeper
+  account through `sudo -u USER -H VENV/bin/scitex-security keeper ...`.
+  - `keeper status`: service state, account, venv, config, store, number
+    of secrets, allow/deny patterns, live grants.
+  - `keeper list [--json]`: stored restricted secrets with date and size
+    (never contents), marked 貸出可/不可 under the current allow/deny.
+  - `keeper add NAME [--replace]`: `secret encrypt --restricted` (same code
+    path), hidden prompt or stdin; prints the `keeper allow` command when
+    the name is not lendable.
+  - `keeper grants [--json]`: every grant of every caller as a table.
+  - `keeper allow [PATTERN] [--remove PATTERN]`: show or edit
+    `secret_grants.allow`; other keys kept, atomic write with the file's
+    mode and owner, previous text in `config.yaml.prev`; restarts the
+    keeper when run as root, otherwise prints the restart command.
+  - `keeper login-guide --install | --print`: the five commands at every
+    interactive login (`/etc/profile.d/scitex-security-keeper.sh`).
+  - `keeper migrate-names [--dry-run | --apply]`: rename the account to
+    `scitex-security` and the unit to `scitex-security-keeper.service`.
+    Dry run by default; `--apply` needs root and the old unit, keeps the
+    socket group, keeps `.pre-migrate` copies of edited files, verifies the
+    new service is active and writes a rollback note. Removing the old
+    account (`userdel scitex-grants`) stays a manual step.
+
 ## [0.9.1] - 2026-12-13
 
 ### Added
