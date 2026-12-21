@@ -23,7 +23,7 @@ GUIDE_LINES = (
     "scitex-security keeper status          # 状態を見る / keeper status",
     "scitex-security keeper list            # 保管中の秘密 / stored secrets",
     "scitex-security keeper add NAME        # 秘密を保管 / store a secret",
-    "scitex-security keeper grants          # 貸出の状況 / current grants",
+    "scitex-security keeper list-grants     # 貸出の状況 / current grants",
     "scitex-security keeper allow PATTERN   # 貸出可にする / make lendable",
 )
 

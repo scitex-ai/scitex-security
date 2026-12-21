@@ -1,5 +1,5 @@
-"""scitex_security.keeper._discover and ._reexec: finding the keeper and
-re-running a command as its account (fixture text, injected runners)."""
+"""scitex_security.keeper._discover: finding the keeper from its unit and
+account (fixture text, injected runners)."""
 
 from __future__ import annotations
 
@@ -7,18 +7,9 @@ import pytest
 from _keeper_fixtures import NEW_UNIT_CAT, OLD_UNIT_CAT, Runner, pw_lookup
 
 from scitex_security.keeper._discover import discover, env_for, parse_unit
-from scitex_security.keeper._reexec import as_keeper, keeper_args, sudo_argv
 from scitex_security.secret._common import SecretError
 
 OLD_HOME = {"scitex-grants": "/var/lib/scitex-grants"}
-
-
-def _dep():
-    return discover(
-        Runner(units={"scitex-security-grants.service": OLD_UNIT_CAT}),
-        pw_lookup(OLD_HOME),
-        lambda p: True,
-    )
 
 
 def test_parse_unit_reads_user_exec_socket_env_and_files():
@@ -165,67 +156,6 @@ def test_settings_follow_the_keeper_home(tmp_path):
         True,
         False,
         str(cfg),
-    )
-
-
-# ------------------------------------------------------------------ re-exec
-def test_keeper_args_are_the_words_after_keeper():
-    # Arrange
-    argv = ["/usr/bin/scitex-security", "--json", "keeper", "add", "cf", "--replace"]
-    # Act
-    args = keeper_args(argv)
-    # Assert
-    assert args == ["add", "cf", "--replace"]
-
-
-def test_sudo_argv_is_a_list_with_the_keeper_venv():
-    # Arrange
-    dep = _dep()
-    # Act
-    argv = sudo_argv(dep, ["list", "--json"])
-    # Assert
-    assert argv == [
-        "sudo",
-        "-u",
-        "scitex-grants",
-        "-H",
-        "/opt/scitex-grants/venv/bin/scitex-security",
-        "keeper",
-        "list",
-        "--json",
-    ]
-
-
-def test_as_keeper_reexecs_root_and_acts_as_the_keeper():
-    # Arrange
-    seen = []
-    argv = ["scitex-security", "keeper", "add", "x y; rm -rf /"]
-    # Act
-    as_root = as_keeper(
-        _dep(), user="root", argv=argv, execvp=lambda f, a: seen.append((f, a))
-    )
-    as_self = as_keeper(_dep(), user="scitex-grants", argv=argv, execvp=None)
-    root_ok = as_keeper(_dep(), user="root", allow_root=True, argv=argv, execvp=None)
-    # Assert
-    assert (as_root, as_self, root_ok, seen) == (
-        False,
-        True,
-        True,
-        [
-            (
-                "sudo",
-                [
-                    "sudo",
-                    "-u",
-                    "scitex-grants",
-                    "-H",
-                    "/opt/scitex-grants/venv/bin/scitex-security",
-                    "keeper",
-                    "add",
-                    "x y; rm -rf /",
-                ],
-            )
-        ],
     )
 
 

@@ -4,6 +4,28 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import yaml
+
+from scitex_security.secret._grant_model import GrantSettings
+
+#: A keeper config.yaml with one allow pattern and keys around it.
+CONFIG = """\
+secret_grants:
+  channel: mail
+  allow: [cf-dns]
+  factors: [code, totp]
+  max_ttl: 1h
+  max_pending: 1
+redact:
+  gitleaks_config: /x
+"""
+
+
+def settings_from(text):
+    """GrantSettings from config text, with a fixed fake HOME."""
+    return GrantSettings.load(config=yaml.safe_load(text), environ={"HOME": "/h"})
+
+
 #: ``systemctl cat scitex-security-grants.service`` as on the operator's VPS
 #: (2026-12-22), plus a drop-in that adds an environment variable.
 OLD_UNIT_CAT = """\
