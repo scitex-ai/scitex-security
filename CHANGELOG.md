@@ -42,10 +42,13 @@ versions follow [Semantic Versioning](https://semver.org/).
     of secrets, allow/deny patterns, live grants.
   - `keeper list [--json]`: stored restricted secrets with date and size
     (never contents), marked 貸出可/不可 under the current allow/deny.
-  - `keeper add NAME [--replace]`: `secret encrypt --restricted` (same code
-    path), hidden prompt or stdin; prints the `keeper allow` command when
-    the name is not lendable.
-  - `keeper grants [--json]`: every grant of every caller as a table.
+  - `keeper add NAME [--replace] [--dry-run] [--yes]`: `secret encrypt
+    --restricted` (same code path), hidden prompt or stdin; prints the
+    `keeper allow` command when the name is not lendable. `--dry-run`
+    checks the name and reports the target path and lendability without
+    reading the value or writing anything; replacing a stored secret asks
+    for confirmation on the terminal, which `--yes/-y` skips.
+  - `keeper list-grants [--json]`: every grant of every caller as a table.
   - `keeper allow [PATTERN] [--remove PATTERN]`: show or edit
     `secret_grants.allow`; other keys kept, atomic write with the file's
     mode and owner, previous text in `config.yaml.prev`; restarts the

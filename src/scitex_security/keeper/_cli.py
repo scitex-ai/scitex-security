@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # File: src/scitex_security/keeper/_cli.py
 
-"""``scitex-security keeper {status,list,add,grants,allow,login-guide,migrate-names}``.
+"""``scitex-security keeper {status,list,add,list-grants,allow,login-guide,migrate-names}``.
 
 The operator's commands on the keeper host. Everything is found by itself
 (:mod:`._discover`); a command that needs the keeper's files re-runs itself
@@ -66,7 +66,7 @@ def keeper_group() -> None:
       scitex-security keeper status          # 状態を見る / keeper status
       scitex-security keeper list            # 保管中の秘密 / stored secrets
       scitex-security keeper add NAME        # 秘密を保管 / store a secret
-      scitex-security keeper grants          # 貸出の状況 / current grants
+      scitex-security keeper list-grants     # 貸出の状況 / current grants
       scitex-security keeper allow PATTERN   # 貸出可にする / make lendable
     The unit, account, venv and paths are found automatically.
     """
@@ -150,29 +150,67 @@ def list_cmd(as_json: bool) -> None:
 
 
 # ----------------------------------------------------------------------- add
+def _confirm_on_tty(question: str) -> bool:
+    """Ask on the terminal, never on stdin: stdin may carry the secret."""
+    try:
+        with open("/dev/tty", "r+", encoding="utf-8") as tty:
+            tty.write(f"{question} [y/N] ")
+            tty.flush()
+            return tty.readline().strip().lower() in ("y", "yes")
+    except OSError:
+        raise SecretError("no terminal to confirm the replacement on: add --yes")
+
+
 @keeper_group.command("add")
 @click.argument("name")
 @click.option("--replace", is_flag=True, help="Replace a secret already stored.")
-def add_cmd(name: str, replace: bool) -> None:
+@click.option(
+    "--dry-run",
+    "dry_run",
+    is_flag=True,
+    help="Check NAME; show target and lendability; read and write nothing.",
+)
+@click.option(
+    "--yes", "-y", "yes", is_flag=True, help="Replace without asking (--replace)."
+)
+def add_cmd(name: str, replace: bool, dry_run: bool, yes: bool) -> None:
     """Store a restricted secret NAME (typed hidden, or piped on stdin).
 
     Same as `secret encrypt --restricted -t NAME.gpg`, run as the keeper.
+    Replacing a stored secret asks on the terminal first; --yes skips it.
 
     \b
     Example:
+      $ scitex-security keeper add cf-dns --dry-run
       $ scitex-security keeper add cf-dns
-      $ printf '%s' "$TOKEN" | scitex-security keeper add cf-dns --replace
+      $ printf '%s' "$TOKEN" | scitex-security keeper add cf-dns --replace --yes
     """
-    from ..secret._grant_model import secret_name
+    from ..secret._grant_model import GrantSettings, secret_name
     from ..secret._grant_store import store_restricted
     from ._allow import check_pattern
 
     try:
         target = secret_name(name)
         _keeper_here()
-        from ..secret._grant_model import GrantSettings
-
         settings = GrantSettings.load()
+        path = settings.store / target
+        exists = path.exists()
+        if dry_run:
+            lendable = "yes (貸出可)" if settings.requestable(target) else "no (不可)"
+            if exists and not replace:
+                action = "refuse: already stored (add --replace)"
+            else:
+                action = "replace" if exists else "store new"
+            _STDOUT.emit(f"name / 名前          {target[:-4]}")
+            _STDOUT.emit(f"target / 保管先      {path}")
+            _STDOUT.emit(f"action / 動作        {action}")
+            _STDOUT.emit(f"lendable / 貸出      {lendable}")
+            say("dry run: no value was read and nothing was written")
+            return
+        if replace and exists and not yes:
+            if not _confirm_on_tty(f"replace the stored secret {target[:-4]}?"):
+                say("not replaced (nothing changed)")
+                return
         say(store_restricted(target, None, replace=replace))
     except (SecretError, ConfigError, OSError) as exc:
         _fail(exc)
@@ -184,15 +222,15 @@ def add_cmd(name: str, replace: bool) -> None:
         warn(f"  make it lendable:  scitex-security keeper allow {stem}")
 
 
-# -------------------------------------------------------------------- grants
-@keeper_group.command("grants")
+# --------------------------------------------------------------- list-grants
+@keeper_group.command("list-grants")
 @click.option("--json", "as_json", is_flag=True, help="Emit the grants as JSON.")
-def grants_cmd(as_json: bool) -> None:
+def list_grants_cmd(as_json: bool) -> None:
     """Every grant of every caller, open and closed, as a table.
 
     \b
     Example:
-      $ scitex-security keeper grants
+      $ scitex-security keeper list-grants
     """
     try:
         _keeper_here()

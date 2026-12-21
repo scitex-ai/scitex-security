@@ -19,7 +19,7 @@ The operator uses only these, as root or as himself, on the keeper host:
 scitex-security keeper status          # 状態を見る / keeper status
 scitex-security keeper list            # 保管中の秘密 / stored secrets
 scitex-security keeper add NAME        # 秘密を保管 / store a secret
-scitex-security keeper grants          # 貸出の状況 / current grants
+scitex-security keeper list-grants     # 貸出の状況 / current grants
 scitex-security keeper allow PATTERN   # 貸出可にする / make lendable
 ```
 
@@ -34,7 +34,11 @@ says). A command needing the keeper's files re-runs itself as that account:
 - `list` shows names, dates and sizes (never contents) and 貸出可/不可 under
   the current `allow`/`deny`. `add NAME` is `secret encrypt --restricted -t
   NAME.gpg` (hidden prompt, or stdin; `--replace`) and prints the exact
-  `keeper allow NAME` when no pattern matches.
+  `keeper allow NAME` when no pattern matches. `add NAME --dry-run` checks
+  the name and prints the target path and lendability, reading no value and
+  writing nothing. Replacing a stored secret asks on the terminal first;
+  `--yes`/`-y` skips that (needed when the value is piped and no terminal).
+- `list-grants` shows every grant of every caller, open and closed.
 - `allow` alone prints allow/deny. `allow PATTERN` / `allow --remove PATTERN`
   edit `secret_grants.allow` (other keys kept; atomic; mode and owner kept;
   previous text in `config.yaml.prev`, since comments are not kept), then
