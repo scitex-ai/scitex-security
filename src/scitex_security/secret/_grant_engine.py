@@ -63,7 +63,7 @@ from ._grant_model import (
     parse_ttl,
     secret_name,
 )
-from ._grant_settle import settle_reply
+from ._grant_settle import bind_question, settle_reply
 from ._use_policy import load_policy
 
 
@@ -267,7 +267,7 @@ class GrantEngine:
                 policy_sha256=policy_digest or None,
             )
             try:
-                self.channel.ask(
+                ref = self.channel.ask(
                     Ask(
                         grant_id=grant.id,
                         event_id=grant.event_id,
@@ -291,6 +291,8 @@ class GrantEngine:
                 ) from None
             finally:
                 del code
+            if bind_question(self.channel, grant, ref):
+                self.state.save(grant)
             self.state.audit("asked", now, grant=grant, event_id=grant.event_id)
             return grant
 

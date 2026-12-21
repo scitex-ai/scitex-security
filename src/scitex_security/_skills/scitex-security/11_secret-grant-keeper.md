@@ -115,8 +115,8 @@ first line. A channel has two operations (contract version 1):
 
 | Operation | Meaning |
 |---|---|
-| `ask(Ask)` | put the question in front of the operator; raise on failure |
-| `replies(since)` | return `Reply(event_id, reply_id, verified, text)`; `verified` only when the channel itself established that the operator answered this very question |
+| `ask(Ask)` | put the question in front of the operator; raise on failure. A channel with `binds_replies = True` returns the question's reference (mail: its Message-ID), which the keeper keeps on the grant |
+| `replies(since)` | return `Reply(event_id, reply_id, verified, text, thread="")`; `verified` only when the channel itself established that the operator answered this very question; `thread` the reference of the question answered (binding channels only) |
 
 ```yaml
 # ~/.scitex/security/config.yaml (the keeper's)
@@ -144,7 +144,8 @@ secret_grants:
     password_file: ~/.scitex/security/mail-password   # 0600, owned by the keeper
     smtp: {host: smtp.example.org, port: 465, security: ssl}   # or 587 / starttls
     imap: {host: imap.example.org, port: 993}
-    language: en                       # or ja
+    language: ja                       # (default) or en
+    subject: "[SciTeX keeper] {title}" # (default)
     authserv_id: mx.example.org        # optional, see below
 ```
 
@@ -157,6 +158,24 @@ forged. So:
 
 - **The `mail` channel only runs with the `totp` factor.** No setting turns
   that off; the authenticator code is the proof and mail is the carrier.
+- **The thread binds the answer.** Each question gets a random Message-ID made
+  by the keeper and kept on the grant; a verified reply naming it answers that
+  grant without the typed request code, so the operator replies with the six
+  digits of his authenticator only. A reply threaded to another grant's
+  question does not count for this one. A typed code still works and must match.
+- The question is short (the operator reads it on a phone), for example:
+
+  ```text
+  Subject: [SciTeX keeper] 承認? tmp-token → agent-a (30分)
+
+  貸し出し: agent-a（dummy-host）が秘密「tmp-token」を 30分 受け取りたいと依頼しています。
+  エージェントの言葉: 「rotate the dummy record」
+  承認するなら、認証アプリの 6 桁だけを返信してください。拒否は NO（返信しなければ 1時間 後に失効）
+  （照合コード: 399S-QJ9E — 入力不要）
+  ```
+
+  A use policy adds one line (`許される使い方: ...`); use-only requests start
+  with `使用のみ:` and say the value is not handed over.
 - `Authentication-Results` is ignored unless `authserv_id` names the receiving
   server and `trust_authentication_results: true` states that this server
   writes the header itself and strips forged ones. Then any "fail" rejects.

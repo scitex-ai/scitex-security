@@ -9,6 +9,25 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [0.10.0] - 2026-12-22
 
+### Changed
+
+- Approving by mail takes only the authenticator's six digits. The `code`
+  factor is now also satisfied by the reply's threading on a channel that
+  binds replies (`binds_replies`; the `mail` channel): a VERIFIED reply
+  (verification unchanged) whose `In-Reply-To` / `References` name the
+  Message-ID of the grant's own question is bound to that grant. The
+  Message-ID is now random from `secrets` (not `make_msgid`) and is kept on
+  the grant (`question_ref`); a reply threaded to another grant's question
+  does not count. A typed request code still works and must match. The
+  `command` channel and plug-ins still need the typed code.
+- Accepted first lines: `123456`, `OK 123456`, `ok123456`, `はい 123456`,
+  `OK <code> 123456` (full-width ok); refusals `NO`, `いいえ`, `拒否`. TOTP
+  rules (replay, age, lockout) are unchanged.
+- The mail question is at most five short lines, Japanese by default
+  (`language: ja`), subject `[SciTeX keeper] 承認? <secret> → <agent> (<ttl>)`;
+  the request code is only a last line marked 入力不要. `max_pending` stays 1
+  (could be revisited now that the thread binds the answer).
+
 ### Added
 
 - `scitex-security keeper ...`: the operator's commands on the keeper host,

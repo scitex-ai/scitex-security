@@ -35,6 +35,16 @@ def _alert(engine, text: str, now: float) -> None:
         engine.state.audit("alert-failed", now, reason=exc.message)
 
 
+def bind_question(channel, grant: Grant, ref) -> bool:
+    """Keep the reference the channel gave the question, when the channel
+    binds replies by thread; True when the grant changed."""
+    binds = getattr(channel, "binds_replies", False) is True
+    if binds and isinstance(ref, str) and ref:
+        grant.question_ref = ref
+        return True
+    return False
+
+
 def settle_reply(engine, grant: Grant, reply, now: float) -> bool:
     """Apply ``reply`` to ``grant``; True when the grant left ``pending``.
 
@@ -57,10 +67,18 @@ def settle_reply(engine, grant: Grant, reply, now: float) -> bool:
         return True
     if verdict != "approve":
         _ignored(
-            engine, grant, reply, now, 'first line is neither "OK <code>" nor "NO"'
+            engine,
+            grant,
+            reply,
+            now,
+            'first line is neither the authenticator code ("123456", '
+            '"OK <code> 123456") nor "NO"',
         )
         return False
-    proof = {"code": code, "totp": totp_code}
+    # The thread binds only on a channel that says it binds replies that way.
+    binds = getattr(engine.channel, "binds_replies", False) is True
+    thread = str(getattr(reply, "thread", "") or "") if binds else ""
+    proof = {"code": code, "totp": totp_code, "thread": thread}
     seen = [(f.name, f.verify(grant, proof, now)) for f in engine.factors]
     for _name, verdict_ in seen:
         if verdict_.alert:
@@ -97,6 +115,6 @@ def settle_reply(engine, grant: Grant, reply, now: float) -> bool:
     return False
 
 
-__all__ = ["settle_reply"]
+__all__ = ["bind_question", "settle_reply"]
 
 # EOF

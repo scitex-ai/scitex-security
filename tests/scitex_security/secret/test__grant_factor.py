@@ -290,7 +290,7 @@ def test_a_factor_list_that_cannot_work_is_refused(ge, factors, start):
         ("OK ABCD-EFGH", ("approve", "ABCDEFGH", "")),
         ("OK ABCD-EFGH 12345", ("approve", "ABCDEFGH", "")),
         ("OK ABCD-EFGH 1234567", ("approve", "ABCDEFGH", "")),
-        ("OK 123456", ("approve", "", "")),
+        ("OK 123456", ("approve", "", "123456")),
         ("NO 123456", ("deny", "", "")),
         ("123456 OK ABCD-EFGH", ("", "", "")),
     ],

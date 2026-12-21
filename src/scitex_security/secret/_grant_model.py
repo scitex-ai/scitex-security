@@ -417,6 +417,10 @@ class Grant:
     uses: int = 0
     #: Serials of the SSH certificates issued under it (for a revocation list).
     serials: List[int] = field(default_factory=list)
+    #: Message-ID of the question, kept when the channel binds replies by
+    #: thread (``binds_replies``); a verified reply naming it is tied to
+    #: this grant without the typed code ('' = typed code needed).
+    question_ref: str = ""
 
     def same_principal(self, caller: Caller) -> bool:
         """Asked through the same transport identity (relay client, or Unix
