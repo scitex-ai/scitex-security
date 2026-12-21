@@ -4,7 +4,7 @@ account (fixture text, injected runners)."""
 from __future__ import annotations
 
 import pytest
-from _keeper_fixtures import NEW_UNIT_CAT, OLD_UNIT_CAT, Runner, pw_lookup
+from ._keeper_fixtures import NEW_UNIT_CAT, OLD_UNIT_CAT, Runner, pw_lookup
 
 from scitex_security.keeper._discover import discover, env_for, parse_unit
 from scitex_security.secret._common import SecretError

@@ -3,7 +3,7 @@ account through sudo (fixture text, injected runners)."""
 
 from __future__ import annotations
 
-from _keeper_fixtures import OLD_UNIT_CAT, Runner, pw_lookup
+from ._keeper_fixtures import OLD_UNIT_CAT, Runner, pw_lookup
 
 from scitex_security.keeper._discover import discover
 from scitex_security.keeper._reexec import as_keeper, keeper_args, sudo_argv
