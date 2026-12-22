@@ -7,6 +7,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-22
+
+### Fixed
+
+- `exec-http` could return part of an upstream reply as if it were the whole
+  one, when the deadline cut the connection between two reads or the upstream
+  hung up before sending all of its declared length. Both are refused now
+  ("too slow" / "ended before the whole response arrived").
+
 ## [0.10.1] - 2026-12-22
 
 ### Fixed
