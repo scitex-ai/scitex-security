@@ -7,6 +7,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `serve-proxy` no longer leaves its private directory (socket, TCP key
+  file) behind when stopped right after it prints its socket: a SIGTERM
+  that arrived while it was still announcing itself raised `SystemExit`
+  outside the cleanup and also left the previous SIGTERM handler in place.
+  Creating the directory, announcing and serving now all sit inside the
+  cleanup; a second SIGTERM is ignored while cleaning up.
+
 ### Added
 
 - Approve on the console page instead of by mail: `review.approve` needs
