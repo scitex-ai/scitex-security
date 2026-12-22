@@ -20,8 +20,8 @@ with IMAP and SMTP over TLS works.
         smtp: {host: smtp.example.org, port: 465, security: ssl}      # or 587 / starttls
         imap: {host: imap.example.org, port: 993}
         username: keeper@example.org       # default: address
-        language: en                       # or ja
-        subject: "[scitex-security] NEEDS-YOU: {title}"
+        language: ja                       # (default) or en
+        subject: "[SciTeX keeper] {title}"  # default
         authserv_id: mx.example.org        # optional: who must have judged the mail
         trust_authentication_results: false   # see below
 
@@ -40,6 +40,12 @@ own nor removes the sender's. This channel is therefore only usable
 together with the ``totp`` approval factor: the keeper refuses to start it
 otherwise (``channel_for``), whatever the other settings say. The
 authenticator code is the proof; mail is the carrier.
+
+The thread also binds: a VERIFIED reply naming the Message-ID of a grant's
+question (random, made here, kept on the grant) answers that grant, so the
+operator replies with his authenticator's six digits alone
+(``binds_replies``; the ``code`` factor in ``_grant_factor``). The request
+code stays in the question's last line for replies that still type it.
 
 ``Authentication-Results`` is ignored unless ``authserv_id`` names the
 receiving server AND ``trust_authentication_results: true`` states that
@@ -64,6 +70,7 @@ import imaplib
 import json
 import os
 import re
+import secrets as _secrets
 import smtplib
 import ssl
 import stat
@@ -84,38 +91,37 @@ _VERDICT = re.compile(r"\b(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.I)
 
 TEXT = {
     "en": {
-        "title": "secret {name} for {agent}, {ttl}?",
-        "question": "Release secret '{name}' to agent {agent} for {ttl}?",
-        "question_use": "USE ONLY: let agent {agent} use secret '{name}' for "
-        "{ttl}? The value is never released to it.",
-        "question_both": "RELEASE secret '{name}' to agent {agent} for {ttl}? "
-        "The agent receives the value (and may also use it through the keeper).",
-        "use": "allowed use (set when the secret was stored): {use}",
-        "approve": 'approve: reply "OK {code}" on the first line',
-        "approve_totp": 'approve: reply "OK {code} 123456" on the first line '
-        "(123456 = the code your authenticator app shows now)",
-        "deny": 'deny: reply "NO", or do not answer',
-        "recommend": "-> recommend: B",
-        "reason": "reason given by the agent: {reason}",
-        "where": "asked from {host}; lapses unanswered after {window}; "
-        "approve only if you expected this",
+        "title": "approve? {name} → {agent} ({ttl})",
+        "question": "RELEASE: {agent} ({host}) asks to receive secret '{name}' "
+        "for {ttl}.",
+        "question_use": "USE ONLY: {agent} ({host}) asks to use secret '{name}' "
+        "for {ttl} (the value is never released).",
+        "question_both": "RELEASE: {agent} ({host}) asks to receive secret "
+        "'{name}' for {ttl} (it may also use it through the keeper).",
+        "use": "Allowed use: {use}",
+        "reason": 'Agent\'s words: "{reason}"',
+        "approve_totp": "To approve, reply with just the 6 digits from your "
+        "authenticator app. To refuse, reply NO (unanswered, it lapses after "
+        "{window}).",
+        "approve": 'To approve, reply "OK {code}". To refuse, reply NO '
+        "(unanswered, it lapses after {window}).",
+        "code": "(match code: {code} — no need to type it)",
     },
     "ja": {
-        "title": "秘密 {name} を {agent} に {ttl} 貸し出しますか",
-        "question": "秘密「{name}」を {agent} に {ttl} 貸し出しますか？",
-        "question_use": "使用のみ: 秘密「{name}」を {agent} に {ttl} 使わせますか？"
-        "値そのものは渡しません。",
-        "question_both": "貸し出し: 秘密「{name}」を {agent} に {ttl} 渡しますか？"
-        "エージェントは値そのものを受け取ります（キーパー経由の使用も可）。",
-        "use": "許される使い方（保管時に設定）: {use}",
-        "approve": "承認: 返信の1行目に「OK {code}」と書く",
-        "approve_totp": "承認: 返信の1行目に「OK {code} 123456」と書く"
-        "（123456 は認証アプリに今表示されている6桁）",
-        "deny": "拒否: 「NO」と返信する（返信しなくても拒否）",
-        "recommend": "-> recommend: B",
-        "reason": "エージェントが述べた理由: {reason}",
-        "where": "依頼元 {host}。{window}以内に返信がなければ失効。"
-        "心当たりのある依頼だけ承認してください",
+        "title": "承認? {name} → {agent} ({ttl})",
+        "question": "貸し出し: {agent}（{host}）が秘密「{name}」を {ttl} "
+        "受け取りたいと依頼しています。",
+        "question_use": "使用のみ: {agent}（{host}）が秘密「{name}」を {ttl} "
+        "使いたいと依頼しています（値は渡しません）。",
+        "question_both": "貸し出し: {agent}（{host}）が秘密「{name}」を {ttl} "
+        "受け取りたいと依頼しています（キーパー経由の使用も可）。",
+        "use": "許される使い方: {use}",
+        "reason": "エージェントの言葉: 「{reason}」",
+        "approve_totp": "承認するなら、認証アプリの 6 桁だけを返信してください。"
+        "拒否は NO（返信しなければ {window} 後に失効）",
+        "approve": "承認するなら「OK {code}」と返信してください。"
+        "拒否は NO（返信しなければ {window} 後に失効）",
+        "code": "（照合コード: {code} — 入力不要）",
     },
 }
 
@@ -150,8 +156,11 @@ def _question_key(ask: Ask, fields: dict) -> str:
 
 
 def compose(ask: Ask, language: str) -> "tuple[str, str]":
-    """(title, body) of the question, in the layout of an operator notice:
-    one numbered question, two options, the recommendation "deny"."""
+    """(title, body) of the question: at most five short lines, read on a
+    phone. Who asks, which secret and for how long (and whether the value
+    is released), the agent's reason marked as its words, how to answer.
+    The request code is only a last line for older replies: a threaded
+    reply does not need it (``_grant_factor``)."""
     words = TEXT[language]
 
     def span(seconds: int) -> str:
@@ -170,20 +179,13 @@ def compose(ask: Ask, language: str) -> "tuple[str, str]":
         "window": span(ask.answer_within_s),
         "use": getattr(ask, "use", ""),
     }
-    approve = words["approve_totp" if "totp" in ask.factors else "approve"]
+    totp = "totp" in ask.factors
     lines = [
-        "■ NEEDS YOU",
-        "1. " + words[_question_key(ask, fields)].format(**fields),
-        "   A) " + approve.format(**fields),
-        "   B) " + words["deny"],
-        "   " + words["recommend"],
-        "",
+        words[_question_key(ask, fields)].format(**fields),
         *([words["use"].format(**fields)] if fields["use"] else []),
         words["reason"].format(**fields),
-        words["where"].format(**fields),
-        "",
-        "─" * 40,
-        f"agent: {ask.agent} | host: {ask.host} | grant: {ask.grant_id}",
+        words["approve_totp" if totp else "approve"].format(**fields),
+        *([words["code"].format(**fields)] if totp else []),
     ]
     return words["title"].format(**fields), "\n".join(lines) + "\n"
 
@@ -210,6 +212,9 @@ class MailChannel:
     #: Mail cannot prove who answered; the engine refuses this channel
     #: without the authenticator factor.
     requires_factors = ("totp",)
+    #: A verified reply threaded to a question's Message-ID is bound to that
+    #: question's grant: the operator types only his authenticator code.
+    binds_replies = True
 
     def __init__(self, options: Mapping):
         self.address = _need(options, "address").lower()
@@ -220,12 +225,10 @@ class MailChannel:
         self.imap = _server(options, "imap", 993)
         if self.imap[2] == "starttls":
             raise ChannelError("channel_options.imap.security: use ssl (port 993)")
-        self.language = str(options.get("language") or "en")
+        self.language = str(options.get("language") or "ja")
         if self.language not in TEXT:
             raise ChannelError("channel_options.language: use en or ja")
-        self.subject = str(
-            options.get("subject") or "[scitex-security] NEEDS-YOU: {title}"
-        )
+        self.subject = str(options.get("subject") or "[SciTeX keeper] {title}")
         self.authserv_id = str(options.get("authserv_id") or "").lower()
         self.trust_results = options.get("trust_authentication_results") is True
         if self.trust_results and not self.authserv_id:
@@ -295,13 +298,19 @@ class MailChannel:
             raise
         return client
 
-    def _send(self, subject: str, body: str, what: str) -> str:
+    def _send(self, subject: str, body: str, what: str, **thread: str) -> str:
         message = EmailMessage()
+        for header, value in thread.items():  # In_Reply_To, References
+            if value:
+                message[header.replace("_", "-")] = value
         message["From"] = self.address
         message["To"] = self.operator
         message["Subject"] = subject
         message["Date"] = email.utils.formatdate(localtime=False)
-        message_id = email.utils.make_msgid(domain=self.address.rsplit("@", 1)[-1])
+        # Random from the OS, not make_msgid's ``random``: a reply naming it
+        # is bound to this question (see binds_replies).
+        domain = self.address.rsplit("@", 1)[-1]
+        message_id = f"<keeper.{_secrets.token_urlsafe(24)}@{domain}>"
         message["Message-ID"] = message_id
         message["Auto-Submitted"] = "auto-generated"
         message.set_content(body)
@@ -319,17 +328,41 @@ class MailChannel:
         return message_id
 
     # ------------------------------------------------------------------- ask
-    def ask(self, ask: Ask) -> None:
+    def ask(self, ask: Ask) -> str:
+        """Mail the question; return its Message-ID (kept on the grant)."""
         title, body = compose(ask, self.language)
         subject = self.subject.format(title=title, agent=ask.agent)
         message_id = self._send(subject, body, "question")
         # Recorded only after the server took it: the id is what makes a
         # later reply count.
         self._remember(message_id, ask.event_id)
+        return message_id
 
     def alert(self, text: str) -> None:
         """Tell the operator something he must know (a locked factor)."""
         self._send(f"[scitex-security] ALERT: {text[:120]}", text + "\n", "alert")
+
+    def reject(self, grant, reply, text: str) -> str:
+        """Tell the operator, in the thread of his reply, that it did not
+        count (``_grant_reject``); return the mail's Message-ID. A reply to
+        THIS mail is bound to ``grant`` like a reply to its question."""
+        name = grant.name[:-4] if grant.name.endswith(".gpg") else grant.name
+        ttl = format_ttl(grant.ttl_s)
+        if self.language == "ja":  # as the question's subject said it
+            ttl = ttl[:-1] + {"s": "秒", "m": "分", "h": "時間"}[ttl[-1]]
+        title = TEXT[self.language]["title"].format(
+            name=name, agent=grant.agent, ttl=ttl
+        )
+        refs = " ".join(r for r in (grant.question_ref, reply.message_id) if r)
+        message_id = self._send(
+            "Re: " + self.subject.format(title=title, agent=grant.agent),
+            text + "\n",
+            "rejection notice",
+            In_Reply_To=reply.message_id or grant.question_ref,
+            References=refs,
+        )
+        self._remember(message_id, grant.event_id)
+        return message_id
 
     def check(self) -> None:
         """Log in to both servers (and out again), so wrong settings or a
@@ -343,15 +376,16 @@ class MailChannel:
         self._imap_do(lambda client, validity: None)
 
     # --------------------------------------------------------------- replies
-    def _judge(self, message, sent: Mapping) -> "Optional[tuple[str, bool]]":
-        """(event id, verified) for a message that answers one of our
-        questions; None for anything else."""
+    def _judge(self, message, sent: Mapping) -> "Optional[tuple[str, bool, str]]":
+        """(event id, verified, Message-ID answered) for a message that
+        answers one of our questions; None for anything else."""
         refs = _MSGID.findall(
             " ".join(str(message.get(h, "")) for h in ("In-Reply-To", "References"))
         )
-        event = next((sent[r]["event"] for r in reversed(refs) if r in sent), None)
-        if event is None:
+        ref = next((r for r in reversed(refs) if r in sent), None)
+        if ref is None:
             return None
+        event = sent[ref]["event"]
         senders = {
             a.lower()
             for _, a in email.utils.getaddresses(message.get_all("From", []))
@@ -377,7 +411,7 @@ class MailChannel:
                 and all(v != "fail" for _, v in verdicts)
                 and any(k in ("dkim", "dmarc") and v == "pass" for k, v in verdicts)
             )
-        return event, verified
+        return event, verified, ref
 
     def _imap_do(self, work):
         """Run ``work(client, uidvalidity)`` on the read-only INBOX."""
@@ -459,6 +493,10 @@ class MailChannel:
                         reply_id=f"imap:{validity}:{uid}",
                         verified=judged[1],
                         text=plain_text(message),
+                        thread=judged[2],
+                        message_id=" ".join(
+                            _MSGID.findall(str(message.get("Message-ID", "")))[:1]
+                        ),
                     )
                 )
             return out

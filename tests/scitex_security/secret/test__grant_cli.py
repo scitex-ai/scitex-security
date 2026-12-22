@@ -61,7 +61,7 @@ def test_request_json_shows_the_grant_but_never_the_code(stored):
         grant["reason"],
         code in r.stdout.decode() + r.stderr.decode(),
         code.replace("-", "") in r.stdout.decode() + r.stderr.decode(),
-    ) == ("pending", "30m", REASON, False, False)
+    ) == ("pending", "2h", REASON, False, False)
 
 
 def test_the_whole_flow_works_without_a_keeper_socket(stored):

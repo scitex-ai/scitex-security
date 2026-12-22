@@ -285,8 +285,6 @@ def allow_cmd(pattern, remove) -> None:
       $ scitex-security keeper allow --remove cf-dns
     """
     from ._allow import patterns, update_config
-    from ._discover import run
-    from ._reexec import current_user
 
     if pattern and remove:
         err("give either PATTERN or --remove PATTERN, not both")
@@ -311,6 +309,15 @@ def allow_cmd(pattern, remove) -> None:
     say(
         f"{'removed' if remove else 'added'} {word} {'from' if remove else 'to'} allow in {dep.config}"
     )
+    apply_change(dep)
+
+
+def apply_change(dep) -> None:
+    """Restart the keeper so a config change applies (as root), or print
+    the one command that does; a unit that does not come back is an error."""
+    from ._discover import run
+    from ._reexec import current_user
+
     restart = ["systemctl", "restart", dep.unit]
     if current_user() != "root":
         say(f"apply it (needs root):  sudo {' '.join(restart)}")
@@ -398,6 +405,10 @@ def migrate_names_cmd(mode: str) -> None:
         _STDOUT.emit(f"  $ {line}")
 
 
-__all__ = ["keeper_group"]
+from ._configure import configure_cmd  # noqa: E402  (needs keeper_group's helpers)
+
+keeper_group.add_command(configure_cmd)
+
+__all__ = ["apply_change", "keeper_group"]
 
 # EOF

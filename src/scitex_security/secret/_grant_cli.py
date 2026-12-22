@@ -203,6 +203,8 @@ def status_cmd(show_all, everyone, agent, as_json) -> None:
     for g in grants:
         left = "-" if g["seconds_left"] is None else f"{g['seconds_left']}s"
         note = f"  ({g['close_reason']})" if g["close_reason"] else ""
+        if g.get("last_refusal"):
+            note += f"  [refused: {g['last_refusal']}]"
         _STDOUT.emit(
             f"{g['id']}  {g['state']:<8}  {g['name']:<24}  {g['agent']:<20}  "
             f"left {left:<7}{note}"
@@ -429,7 +431,10 @@ def register(group: click.Group) -> None:
         serve_cmd,
     ):
         group.add_command(command)
+    from ._grant_exec import exec_cmd
     from ._grant_keeper_cli import register as register_keeper
+
+    group.add_command(exec_cmd)
     from ._use_cli import register as register_use
 
     register_keeper(group)

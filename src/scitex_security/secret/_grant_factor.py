@@ -9,8 +9,13 @@ The approval channel (``_grant_channel``) carries the operator's answer; a
 only when EVERY configured factor accepts the same answer.
 
 ``code``
-    The one-time code sent with the question. It ties the answer to one
-    grant. Anyone who can read the question knows it.
+    Ties the answer to one grant. Satisfied by the one-time code sent with
+    the question, typed back; or, on a channel that binds replies by thread
+    (``binds_replies``: the mail channel), by a verified reply whose
+    ``In-Reply-To`` / ``References`` name the Message-ID of THIS grant's
+    question (``Grant.question_ref``). Either way anyone who can read the
+    question has it: it binds, it does not authenticate. A code that is
+    typed must match, even in a threaded reply.
 
 ``totp``
     A 6-digit code from the operator's authenticator app (RFC 6238,
@@ -99,22 +104,28 @@ class ApprovalFactor(Protocol):
     def verify(self, grant, proof: Mapping[str, str], now: float) -> Verdict: ...
 
 
+_KEYWORD = r"(?:OK(?![A-Z])|はい)"
+_CODE = r"([A-Z0-9]{4})[\s-]?([A-Z0-9]{4})(?![A-Z0-9])"
+_TOTP = r"(\d{3})[\s-]?(\d{3})(?!\d)"
 _APPROVE_RE = re.compile(
-    r"^(?:\d{1,2}\s+)?OK\b[\s:]*"
-    r"(?:([A-Za-z0-9]{4})[\s-]?([A-Za-z0-9]{4})\b"
-    r"(?:[\s,:/-]+(\d{3})[\s-]?(\d{3})\b)?)?",
+    rf"^(?:\d{{1,2}}\s+)?{_KEYWORD}[\s:,、]*(?:{_CODE}[\s,:/、-]*)?(?:{_TOTP})?",
     re.IGNORECASE,
 )
-_DENY_RE = re.compile(r"^(?:NO|DENY)\b|^1\s+B\b", re.IGNORECASE)
+#: The authenticator's six digits and nothing else on the line.
+_BARE_RE = re.compile(rf"^{_TOTP}$")
+_DENY_RE = re.compile(r"^(?:NO|DENY)(?![A-Z])|^いいえ|^拒否|^1\s+B\b", re.IGNORECASE)
 
 
 def parse_decision(text: str) -> "tuple[str, str, str]":
     """``("approve", code, totp)``, ``("deny", "", "")`` or ``("", "", "")``.
 
     Only the first non-empty line counts, so nothing quoted below it (the
-    original question, with its code) can approve by itself. ``totp`` is the
-    6-digit group after the code, when there is one (``123456`` or
-    ``123 456``).
+    original question, with its code) can approve by itself. Approving
+    lines: ``123456`` (the authenticator code alone), ``OK 123456``,
+    ``ok123456``, ``はい 123456``, and the older ``OK <code> 123456``.
+    Refusing: ``NO``, ``いいえ``, ``拒否``. ``totp`` is the 6-digit group
+    (``123456`` or ``123 456``); ``code`` the 8-character request code
+    when one was typed.
     """
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     # As typed on a Japanese keyboard: full-width letters and digits, quotation
@@ -123,6 +134,9 @@ def parse_decision(text: str) -> "tuple[str, str, str]":
     first = re.sub("[ー‐‑‒–—―−]", "-", first)
     if _DENY_RE.match(first):
         return "deny", "", ""
+    m = _BARE_RE.match(first)
+    if m:
+        return "approve", "", m.group(1) + m.group(2)
     m = _APPROVE_RE.match(first)
     if m:
         return (
@@ -143,8 +157,24 @@ class CodeFactor:
         return ""
 
     def verify(self, grant, proof: Mapping[str, str], now: float) -> Verdict:
-        if grant.code_matches(proof.get("code", "")):
-            return Verdict(True)
+        typed = proof.get("code", "")
+        if typed:
+            # A code that was typed must be this grant's, threaded or not.
+            return (
+                Verdict(True)
+                if grant.code_matches(typed)
+                else Verdict(False, "wrong code")
+            )
+        thread = str(proof.get("thread", "") or "")
+        ref = str(getattr(grant, "question_ref", "") or "")
+        # The question, or one of the keeper's "could not approve" mails
+        # about this grant (``Grant.thread_refs``, made by the keeper too).
+        refs = [ref, *getattr(grant, "thread_refs", ())] if ref else []
+        if thread and refs:
+            hits = [hmac.compare_digest(thread.encode(), str(r).encode()) for r in refs]
+            if any(hits):
+                return Verdict(True)
+            return Verdict(False, "a reply to another request's question")
         return Verdict(False, "wrong code")
 
 

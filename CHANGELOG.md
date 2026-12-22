@@ -11,6 +11,54 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `secret exec NAME [--env VAR ...] [--ttl] [--reason] [--real-binary PATH]
+  [--dry-run] -- CMD ...`: THE way an agent uses a borrowed secret. Reuses
+  the caller's live grant (no new approval) or asks and waits, prints each
+  refusal as it happens, runs CMD with the value in its environment
+  (`github-*`: `GH_TOKEN` + `GITHUB_TOKEN`), exits with CMD's status, never
+  prints the value. Warns loudly when CMD resolves to a script/wrapper.
+- Fail loud to the operator: a VERIFIED reply refused by a factor (wrong,
+  stale or used authenticator code, another request's thread, lockout,
+  unreadable first line) or arriving after the request lapsed gets ONE
+  Japanese notice threaded to his reply (reason, what to send, until when;
+  at most one per grant per 5 minutes; digits never echoed). New six digits
+  in reply to that notice approve the open grant (`Grant.thread_refs`).
+- Fail loud to the agent: every outcome is a note on the grant (`notes`,
+  `last_refusal` in `grant-status`), kept after a revoke; `grant-wait` /
+  `request --wait` print notes as they appear. Every refused request names
+  what to do instead (`_grant_hints`).
+- `keeper configure [--set KEY=VALUE ...] [--dry-run]`: show or tune the
+  lending limits in the keeper config (atomic, mode/owner kept, restart as
+  root), for deployments that pin the old strict values.
+
+### Changed
+
+- Session-friendly defaults (the operator's decision, 2026-12-22):
+  `max_reads` 0 (any number of reads until expiry; was 1), `default_ttl`
+  2h (was 30m), `max_ttl` 8h (was 1h; ceiling still 24h),
+  `max_requests_per_hour` 20 (was 5). Explicit config values still win.
+  Approval, TOTP, allow/deny, one live grant per caller+secret and
+  `max_pending` 1 are unchanged.
+
+- Approving by mail takes only the authenticator's six digits. The `code`
+  factor is now also satisfied by the reply's threading on a channel that
+  binds replies (`binds_replies`; the `mail` channel): a VERIFIED reply
+  (verification unchanged) whose `In-Reply-To` / `References` name the
+  Message-ID of the grant's own question is bound to that grant. The
+  Message-ID is now random from `secrets` (not `make_msgid`) and is kept on
+  the grant (`question_ref`); a reply threaded to another grant's question
+  does not count. A typed request code still works and must match. The
+  `command` channel and plug-ins still need the typed code.
+- Accepted first lines: `123456`, `OK 123456`, `ok123456`, `はい 123456`,
+  `OK <code> 123456` (full-width ok); refusals `NO`, `いいえ`, `拒否`. TOTP
+  rules (replay, age, lockout) are unchanged.
+- The mail question is at most five short lines, Japanese by default
+  (`language: ja`), subject `[SciTeX keeper] 承認? <secret> → <agent> (<ttl>)`;
+  the request code is only a last line marked 入力不要. `max_pending` stays 1
+  (could be revisited now that the thread binds the answer).
+
+### Added
+
 - `scitex-security keeper ...`: the operator's commands on the keeper host,
   with nothing to remember (no `sudo -u`, no venv path, no config path).
   The deployment is found from the systemd unit (`User=`, `ExecStart=` venv,

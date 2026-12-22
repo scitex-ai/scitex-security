@@ -262,6 +262,7 @@ def test_the_first_line_says_truthfully_whether_the_value_is_released(
     ask = replace(ASK, use=use, releasable=releasable)
     # Act
     notice = notice_data(ask)["questions"][0]["text"]
-    mail = compose(ask, "en")[1].splitlines()[1]
-    # Assert
-    assert (notice.startswith(first), mail.startswith("1. " + first)) == (True, True)
+    mail = compose(ask, "en")[1].splitlines()[0]
+    # Assert: the short mail says the same with its own words.
+    said = "USE ONLY:" if first == "USE ONLY:" else "RELEASE:"
+    assert (notice.startswith(first), mail.startswith(said)) == (True, True)
