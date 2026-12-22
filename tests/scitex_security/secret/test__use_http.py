@@ -542,7 +542,7 @@ def test_an_oversized_request_body_is_refused(blind):
     assert (code, good.seen()) == (2, [])
 
 
-@pytest.mark.parametrize("path", ["/slow", "/slowheaders"])
+@pytest.mark.parametrize("path", ["/slow", "/slowclose", "/slowheaders"])
 def test_a_slow_upstream_hits_one_deadline(upstreams, path):
     # Arrange
     ca, good, *_ = upstreams
@@ -559,6 +559,15 @@ def test_a_slow_upstream_hits_one_deadline(upstreams, path):
     elapsed = time.monotonic() - started
     # Assert: the HTTPS exchange has one three-second budget, plus margin.
     assert ("too slow" in message, elapsed < 5) == (True, True), (message, elapsed)
+
+
+def test_a_reply_cut_short_by_the_upstream_is_refused(blind):
+    # Arrange
+    engine, *_ = blind
+    # Act
+    message = message_of(get, engine, "/hangup")
+    # Assert
+    assert "ended before the whole response arrived" in message
 
 
 # ------------------------------------------------- storing the policy
