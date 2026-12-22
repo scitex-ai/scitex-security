@@ -22,6 +22,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   notice with that link and no code; `mail_replies` (default false with
   `approve_url`) stops reading the mailbox for answers. `serve-grants`
   refuses notice mode without `review_users`.
+- `scripts/keeper-vps-review-setup.sh`: one-shot VPS console setup for the
+  review account (forced `relay-review`, key, sshd `Match` block, firewall
+  rule from the hub's address, `review_users` + `approve_url`, keeper
+  restart), each step verified; `--dry-run` changes nothing.
 
 ### Changed
 

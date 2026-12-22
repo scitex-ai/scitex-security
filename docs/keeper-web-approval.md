@@ -136,8 +136,19 @@ Owner (operator) steps, on the VPS console, after release:
    (`mail_replies` then defaults to false), restart.
 4. Optional: rename the authenticator entry so it reads "SciTeX keeper".
 
-These console steps need a small reviewed script, like the bootstrap (not
-written yet).
+Steps 2 and 3 are `scripts/keeper-vps-review-setup.sh` (reviewed like the
+bootstrap; run `--dry-run` first, then the same line without it):
+
+    sudo bash /root/kr.sh /root/hub-review.pub HUB_ADDR https://scitex.ai/security/keeper/review/
+
+It creates the account (default `gr-hub`), installs the key with
+`restrict,from=,command=`, adds it to sshd's `AllowUsers` with a `Match User`
+block (checked with `sshd -T`), opens SSH from `HUB_ADDR` only, sets
+`review_users` and `approve_url`, checks the config with `serve-grants
+--dry-run`, restarts the keeper and asks it `review.pending` through the new
+account. Any failed step stops it; a rejected sshd file or keeper config is
+put back. It prints the VPS's ed25519 host key fingerprint to pin on the hub.
+Not yet run on a real VPS or in the Rocky container test.
 
 ## 5. Passkey (later)
 
