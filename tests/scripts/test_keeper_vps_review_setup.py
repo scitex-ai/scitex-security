@@ -41,35 +41,39 @@ def pubkey(tmp_path):
     return path
 
 
-def test_script_parses():
-    # Arrange / Act
-    result = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
+def test_script_parses_as_valid_bash():
+    # Arrange
+    argv = ["bash", "-n", str(SCRIPT)]
+    # Act
+    result = subprocess.run(argv, capture_output=True, text=True)
     # Assert
     assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
 def test_script_is_shellcheck_clean():
-    # Arrange / Act
-    result = subprocess.run(
-        ["shellcheck", "-x", str(SCRIPT)], capture_output=True, text=True
-    )
+    # Arrange
+    argv = ["shellcheck", "-x", str(SCRIPT)]
+    # Act
+    result = subprocess.run(argv, capture_output=True, text=True)
     # Assert
     assert result.returncode == 0, result.stdout
 
 
 def test_help_names_every_input():
-    # Arrange / Act
+    # Arrange
+    inputs = ("PUBKEY_FILE", "SOURCE_ADDR", "APPROVE_URL", "--dry-run")
+    # Act
     result = run("--help")
     # Assert
-    assert (result.returncode, all(w in result.stdout for w in (
-        "PUBKEY_FILE", "SOURCE_ADDR", "APPROVE_URL", "--dry-run"
-    ))) == (0, True)
+    assert (result.returncode, all(w in result.stdout for w in inputs)) == (0, True)
 
 
 def test_missing_arguments_are_refused():
-    # Arrange / Act
-    result = run("--dry-run")
+    # Arrange
+    args = ("--dry-run",)
+    # Act
+    result = run(*args)
     # Assert
     assert (result.returncode, "usage:" in result.stderr) == (2, True)
 
@@ -87,8 +91,10 @@ def test_missing_arguments_are_refused():
     ],
 )
 def test_malformed_input_is_refused_before_root(pubkey, addr, url, user, needle):
-    # Arrange / Act
-    result = run("--dry-run", "--user", user, str(pubkey), addr, url)
+    # Arrange
+    args = ("--dry-run", "--user", user, str(pubkey), addr, url)
+    # Act
+    result = run(*args)
     # Assert
     assert (result.returncode, needle in result.stderr) == (2, True)
 
@@ -117,8 +123,10 @@ def test_only_one_bare_ed25519_key_is_accepted(tmp_path, content):
     __import__("os").geteuid() == 0, reason="the root check cannot be seen as root"
 )
 def test_well_formed_input_then_needs_root(pubkey):
-    # Arrange / Act
-    result = run("--dry-run", str(pubkey), "203.0.113.9", URL)
+    # Arrange
+    args = ("--dry-run", str(pubkey), "203.0.113.9", URL)
+    # Act
+    result = run(*args)
     # Assert
     assert (result.returncode, "run with sudo" in result.stderr) == (1, True)
 

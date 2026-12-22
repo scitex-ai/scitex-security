@@ -7,7 +7,7 @@ import stat
 
 import pytest
 import yaml
-from _keeper_fixtures import CONFIG
+from ._keeper_fixtures import CONFIG
 
 from scitex_security.keeper._allow import edit_allow, patterns, update_config
 from scitex_security.secret._common import SecretError

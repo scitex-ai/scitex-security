@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from _keeper_fixtures import CONFIG, settings_from
+from ._keeper_fixtures import CONFIG, settings_from
 
 from scitex_security.keeper._listing import format_table, stored_secrets
 

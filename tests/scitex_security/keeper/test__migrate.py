@@ -4,7 +4,7 @@ fixture facts; nothing touches the host)."""
 from __future__ import annotations
 
 import pytest
-from _keeper_fixtures import OLD_UNIT_CAT, Runner, pw_lookup
+from ._keeper_fixtures import OLD_UNIT_CAT, Runner, pw_lookup
 
 from scitex_security.keeper._discover import discover, parse_unit
 from scitex_security.keeper._migrate import (
