@@ -40,6 +40,13 @@ scitex-security --help
 | `scitex-security secret login-ssh NAME -- [ssh args]` | ssh with a throwaway key and a short-lived certificate from the keeper |
 | `scitex-security secret sign-ssh-key NAME KEY.pub` | Print a short-lived certificate for your own public key |
 | `scitex-security secret relay-grants --socket PATH` | SSH forced command: carry one request line to the keeper's socket |
+| `scitex-security keeper status [--json]` | On the keeper host: service, account, venv, config, store, secrets, allow, live grants |
+| `scitex-security keeper list [--json]` | Stored restricted secrets: name, date, size, 貸出可/不可 (never contents) |
+| `scitex-security keeper add NAME [--replace] [--dry-run] [--yes]` | Store a restricted secret (hidden prompt or stdin); warns if not lendable; `--replace` asks first unless `--yes` |
+| `scitex-security keeper list-grants [--json]` | Every grant of every caller, as a table |
+| `scitex-security keeper allow [PATTERN] [--remove PATTERN]` | Show allow/deny, or edit `secret_grants.allow` (restarts the keeper as root) |
+| `scitex-security keeper login-guide --install \| --print` | The five commands above, shown at every login (`/etc/profile.d`) |
+| `scitex-security keeper migrate-names [--dry-run \| --apply]` | Rename account `scitex-grants` to `scitex-security` (unit `scitex-security-keeper`) |
 | `scitex-security list-python-apis` | List public Python API surface |
 | `scitex-security skills list` | List bundled agent skill files |
 | `scitex-security skills install` | Install skills into `~/.scitex/dev/skills/` |

@@ -78,7 +78,7 @@ def test_the_question_names_the_relay_client_not_what_the_request_said(stored):
 
 
 # ----------------------------------------------------------- how often, and what
-def test_by_default_a_grant_releases_once(stored):
+def test_with_max_reads_1_a_grant_releases_once_and_the_default_is_unlimited(stored):
     # Arrange
     engine, _channel, _clock, grant = _approved_for(stored, CALLER, max_reads=1)
     first = engine.read("tmp-token", CALLER)
@@ -89,7 +89,7 @@ def test_by_default_a_grant_releases_once(stored):
         SECRET,
         f"no approved grant for 'tmp-token.gpg': grant {grant.id} is expired "
         "(read limit reached)",
-        1,
+        0,
     )
 
 

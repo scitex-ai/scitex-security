@@ -7,6 +7,140 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-22
+
+### Fixed
+
+- With both `channel_options.approve_url` and `mail_replies: true`, the
+  question mail said "do not reply" although a reply with the six digits
+  approves. It now gives the page link first and the reply as the way out
+  when the page does not open.
+
+## [0.10.2] - 2026-12-22
+
+### Fixed
+
+- `exec-http` could return part of an upstream reply as if it were the whole
+  one, when the deadline cut the connection between two reads or the upstream
+  hung up before sending all of its declared length. Both are refused now
+  ("too slow" / "ended before the whole response arrived").
+
+## [0.10.1] - 2026-12-22
+
+### Fixed
+
+- `serve-proxy` no longer leaves its private directory (socket, TCP key
+  file) behind when stopped right after it prints its socket: a SIGTERM
+  that arrived while it was still announcing itself raised `SystemExit`
+  outside the cleanup and also left the previous SIGTERM handler in place.
+  Creating the directory, announcing and serving now all sit inside the
+  cleanup; a second SIGTERM is ignored while cleaning up.
+
+## [0.10.0] - 2026-12-22
+
+### Added
+
+- Approve on the console page instead of by mail: `review.approve` needs
+  only the grant the operator picked and his authenticator code (window
+  `review_totp_max_age`, default 60 s); `review.deny` refuses with one tap.
+  Audited as `console-review` / `console-deny` with `via: console`; a wrong
+  console code is shown on the page, not mailed. Design:
+  `docs/keeper-web-approval.md`.
+- `secret relay-review`: forced command for a console on another host
+  (scitex.ai); passes only the review operations and their fields. Django:
+  `SCITEX_SECURITY_KEEPER_REVIEW_RELAY`.
+- Mail notice mode: `channel_options.approve_url` makes the question a
+  notice with that link and no code; `mail_replies` (default false with
+  `approve_url`) stops reading the mailbox for answers. `serve-grants`
+  refuses notice mode without `review_users`.
+- `scripts/keeper-vps-review-setup.sh`: one-shot VPS console setup for the
+  review account (forced `relay-review`, key, sshd `Match` block, firewall
+  rule from the hub's address, `review_users` + `approve_url`, keeper
+  restart), each step verified; `--dry-run` changes nothing.
+- `secret exec NAME [--env VAR ...] [--ttl] [--reason] [--real-binary PATH]
+  [--dry-run] -- CMD ...`: THE way an agent uses a borrowed secret. Reuses
+  the caller's live grant (no new approval) or asks and waits, prints each
+  refusal as it happens, runs CMD with the value in its environment
+  (`github-*`: `GH_TOKEN` + `GITHUB_TOKEN`), exits with CMD's status, never
+  prints the value. Warns loudly when CMD resolves to a script/wrapper.
+- Fail loud to the operator: a VERIFIED reply refused by a factor (wrong,
+  stale or used authenticator code, another request's thread, lockout,
+  unreadable first line) or arriving after the request lapsed gets ONE
+  Japanese notice threaded to his reply (reason, what to send, until when;
+  at most one per grant per 5 minutes; digits never echoed). New six digits
+  in reply to that notice approve the open grant (`Grant.thread_refs`).
+- Fail loud to the agent: every outcome is a note on the grant (`notes`,
+  `last_refusal` in `grant-status`), kept after a revoke; `grant-wait` /
+  `request --wait` print notes as they appear. Every refused request names
+  what to do instead (`_grant_hints`).
+- `keeper configure [--set KEY=VALUE ...] [--dry-run]`: show or tune the
+  lending limits in the keeper config (atomic, mode/owner kept, restart as
+  root), for deployments that pin the old strict values.
+
+### Changed
+
+- The Django review form asks for the authenticator code only (no request
+  code) and has a Refuse button. Mail wording moved to
+  `secret/_grant_mail_text.py` (re-exported from `_grant_mail`).
+- Session-friendly defaults (values chosen by the keeper's maintainer after the
+  operator asked for more flexibility, 2026-12-22):
+  `max_reads` 0 (any number of reads until expiry; was 1), `default_ttl`
+  2h (was 30m), `max_ttl` 8h (was 1h; ceiling still 24h),
+  `max_requests_per_hour` 20 (was 5). Explicit config values still win.
+  Approval, TOTP, allow/deny, one live grant per caller+secret and
+  `max_pending` 1 are unchanged.
+
+- Approving by mail takes only the authenticator's six digits. The `code`
+  factor is now also satisfied by the reply's threading on a channel that
+  binds replies (`binds_replies`; the `mail` channel): a VERIFIED reply
+  (verification unchanged) whose `In-Reply-To` / `References` name the
+  Message-ID of the grant's own question is bound to that grant. The
+  Message-ID is now random from `secrets` (not `make_msgid`) and is kept on
+  the grant (`question_ref`); a reply threaded to another grant's question
+  does not count. A typed request code still works and must match. The
+  `command` channel and plug-ins still need the typed code.
+- Accepted first lines: `123456`, `OK 123456`, `ok123456`, `はい 123456`,
+  `OK <code> 123456` (full-width ok); refusals `NO`, `いいえ`, `拒否`. TOTP
+  rules (replay, age, lockout) are unchanged.
+- The mail question is at most five short lines, Japanese by default
+  (`language: ja`), subject `[SciTeX keeper] 承認? <secret> → <agent> (<ttl>)`;
+  the request code is only a last line marked 入力不要. `max_pending` stays 1
+  (could be revisited now that the thread binds the answer).
+
+### Added
+
+- `scitex-security keeper ...`: the operator's commands on the keeper host,
+  with nothing to remember (no `sudo -u`, no venv path, no config path).
+  The deployment is found from the systemd unit (`User=`, `ExecStart=` venv,
+  `--socket`, `Environment=`) and the account's home; both the new names
+  (`scitex-security`, `scitex-security-keeper.service`) and the original
+  ones (`scitex-grants`, `scitex-security-grants.service`) are recognised.
+  A command that needs the keeper's files re-runs itself as the keeper
+  account through `sudo -u USER -H VENV/bin/scitex-security keeper ...`.
+  - `keeper status`: service state, account, venv, config, store, number
+    of secrets, allow/deny patterns, live grants.
+  - `keeper list [--json]`: stored restricted secrets with date and size
+    (never contents), marked 貸出可/不可 under the current allow/deny.
+  - `keeper add NAME [--replace] [--dry-run] [--yes]`: `secret encrypt
+    --restricted` (same code path), hidden prompt or stdin; prints the
+    `keeper allow` command when the name is not lendable. `--dry-run`
+    checks the name and reports the target path and lendability without
+    reading the value or writing anything; replacing a stored secret asks
+    for confirmation on the terminal, which `--yes/-y` skips.
+  - `keeper list-grants [--json]`: every grant of every caller as a table.
+  - `keeper allow [PATTERN] [--remove PATTERN]`: show or edit
+    `secret_grants.allow`; other keys kept, atomic write with the file's
+    mode and owner, previous text in `config.yaml.prev`; restarts the
+    keeper when run as root, otherwise prints the restart command.
+  - `keeper login-guide --install | --print`: the five commands at every
+    interactive login (`/etc/profile.d/scitex-security-keeper.sh`).
+  - `keeper migrate-names [--dry-run | --apply]`: rename the account to
+    `scitex-security` and the unit to `scitex-security-keeper.service`.
+    Dry run by default; `--apply` needs root and the old unit, keeps the
+    socket group, keeps `.pre-migrate` copies of edited files, verifies the
+    new service is active and writes a rollback note. Removing the old
+    account (`userdel scitex-grants`) stays a manual step.
+
 ## [0.9.1] - 2026-12-13
 
 ### Added

@@ -195,6 +195,36 @@ def test_tcp_mode_refuses_a_forged_host_even_with_the_key(tcp_proxy):
     assert (status, good.seen()) == (403, [])
 
 
+@pytest.mark.parametrize("tcp", [False, True], ids=["unix", "tcp"])
+def test_sigterm_while_announcing_the_socket_still_removes_the_directory(tcp):
+    # Arrange: a caller stops the proxy the moment it has read the socket,
+    # i.e. while on_ready is still running (the race seen on py3.11 CI).
+    import signal
+
+    from scitex_security.secret._use_proxy import serve
+
+    seen = []
+
+    def ready(where, directory):
+        seen.append(directory)
+        os.kill(os.getpid(), signal.SIGTERM)  # handled right after kill returns
+        raise AssertionError("SIGTERM did not stop the proxy")
+
+    previous = signal.getsignal(signal.SIGTERM)
+    # Act
+    try:
+        serve(NAME, None, tcp, ready)
+        stopped = None
+    except SystemExit as exc:
+        stopped = exc.code
+    # Assert
+    assert (
+        stopped,
+        os.path.exists(seen[0]),
+        signal.getsignal(signal.SIGTERM) is previous,
+    ) == (0, False, True)
+
+
 def test_stopping_the_proxy_removes_its_private_directory(granted):
     # Arrange
     k, _ = granted
