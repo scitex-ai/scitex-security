@@ -7,6 +7,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `scitex_security.secrets_in_text`: finds keys and tokens left in a text or in
+  files, by 15 shapes that belong to one service; it names the kind and the line
+  and never holds the value.
+- `scitex_security.virus_scan`: asks a ClamAV server on your own network whether
+  a file is malware. A scan that did not happen raises; it is never "clean".
+
 ## [0.10.3] - 2026-12-22
 
 ### Fixed
