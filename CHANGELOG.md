@@ -82,7 +82,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The Django review form asks for the authenticator code only (no request
   code) and has a Refuse button. Mail wording moved to
   `secret/_grant_mail_text.py` (re-exported from `_grant_mail`).
-- Session-friendly defaults (the operator's decision, 2026-12-22):
+- Session-friendly defaults (values chosen by the keeper's maintainer after the
+  operator asked for more flexibility, 2026-12-22):
   `max_reads` 0 (any number of reads until expiry; was 1), `default_ttl`
   2h (was 30m), `max_ttl` 8h (was 1h; ceiling still 24h),
   `max_requests_per_hour` 20 (was 5). Explicit config values still win.
