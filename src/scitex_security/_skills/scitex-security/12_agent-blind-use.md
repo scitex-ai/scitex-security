@@ -15,8 +15,8 @@ stored with a **use policy**. The keeper then does the sensitive step itself:
 | `http` | adds the credential header and forwards ONE request to the ONE upstream in the policy, over verified TLS | the status and a few headers; a declared part of the body only if the policy says so |
 | `ssh_cert` | signs the agent's throwaway public key with the CA key it holds | a certificate for the policy's principals, valid minutes, never past the grant |
 
-Each use needs an approved grant (request, the operator's `OK <code>
-<6 digits>`, expiry), exactly like a release, and each use is audited.
+Each use needs an approved grant (request, the operator's reply with his
+authenticator's 6 digits, expiry), exactly like a release, and each use is audited.
 A secret with a use policy is **use only** by default: `read-granted` is
 refused by the keeper. `release: grant` in the policy allows both, and the
 approval question then says RELEASE.
@@ -89,20 +89,16 @@ storing a retired name again without it, keeps the last policy.
 ## What the approval mail says
 
 ```
-1. USE ONLY: let agent agent-a use secret 'cf-dns' for 30m? The value is never released to it.
-   A) approve: reply "OK K7Q2-M9XD 123456" on the first line ...
-   B) deny: reply "NO", or do not answer
-   -> recommend: B
-
-allowed use (set when the secret was stored): HTTPS to https://api.cloudflare.com/client/v4
-only: GET /zones ?name,page, GET /zones/*, PATCH /zones/*/dns_records/*; the agent gets only the JSON
-fields success, result.id, result.name; the agent never receives the value
-reason given by the agent: update the staging A record
+使用のみ: agent-a（compute-01）が秘密「cf-dns」を 30分 使いたいと依頼しています（値は渡しません）。
+許される使い方: HTTPS to https://api.cloudflare.com/client/v4 only: GET /zones ?name,page, ...
+エージェントの言葉: 「update the staging A record」
+承認するなら、認証アプリの 6 桁だけを返信してください。拒否は NO（返信しなければ 1時間 後に失効）
+（照合コード: K7Q2-M9XD — 入力不要）
 ```
 
-With `release: grant` the first line reads `RELEASE secret ... The agent
-receives the value`. The "allowed use" line comes from the stored policy, not
-from the agent.
+With `release: grant` the first line starts `貸し出し:` (English: `RELEASE:`)
+and says the agent receives the value. The "allowed use" line comes from the
+stored policy, not from the agent.
 
 ## For agents
 

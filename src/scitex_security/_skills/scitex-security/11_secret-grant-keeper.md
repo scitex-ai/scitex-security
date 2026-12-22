@@ -11,6 +11,46 @@ The user-facing flow (request, read, revoke, limits, factors) is in
 [10_secret-grants.md](10_secret-grants.md). This leaf is for whoever runs the
 keeper.
 
+## Operator commands on the keeper host (`keeper`)
+
+The operator uses only these, as root or as himself, on the keeper host:
+
+```bash
+scitex-security keeper status          # 状態を見る / keeper status
+scitex-security keeper list            # 保管中の秘密 / stored secrets
+scitex-security keeper add NAME        # 秘密を保管 / store a secret
+scitex-security keeper list-grants     # 貸出の状況 / current grants
+scitex-security keeper allow PATTERN   # 貸出可にする / make lendable
+```
+
+Nothing to remember: the unit (`scitex-security-keeper.service`, or the old
+`scitex-security-grants.service`) is read with `systemctl cat` (`User=`,
+venv, `--socket`, `Environment=`); config and store sit under the account's
+`~/.scitex/security/`. A command needing the keeper's files re-runs itself
+as that account via `sudo -u <user> -H <venv>/bin/scitex-security keeper ...`.
+
+- `list` shows names, dates and sizes (never contents) and 貸出可/不可 under
+  the current `allow`/`deny`. `add NAME` is `secret encrypt --restricted -t
+  NAME.gpg` (hidden prompt, or stdin; `--replace`) and prints the exact
+  `keeper allow NAME` when no pattern matches. `--dry-run` checks the name,
+  path and lendability, reading and writing nothing. Replacing asks on the
+  terminal first; `--yes`/`-y` skips that (for a piped value).
+- `list-grants`: every grant of every caller.
+- `allow` alone prints allow/deny. `allow PATTERN` / `allow --remove PATTERN`
+  edit `secret_grants.allow` (other keys kept; atomic, mode/owner kept; old
+  text in `config.yaml.prev`), then restart the unit as root, else print
+  the restart command.
+- `login-guide --install` writes `/etc/profile.d/scitex-security-keeper.sh`
+  (the five lines above at every interactive login).
+- `configure [--set KEY=VALUE ...] [--dry-run]` shows or tunes the lending
+  limits the same way: [16_secret-exec.md](16_secret-exec.md).
+- `migrate-names` (dry run by default; `--apply` as root) renames the account
+  `scitex-grants` to `scitex-security` and the unit to
+  `scitex-security-keeper.service` (paths, config and relay
+  `authorized_keys` rewritten, kept as `.pre-migrate`; verified active). Rollback note:
+  `/root/scitex-security-keeper-migrate-rollback.txt`; `userdel scitex-grants`
+  and removing the old unit file stay manual.
+
 ## Keeper
 
 ```bash
@@ -75,15 +115,15 @@ first line. A channel has two operations (contract version 1):
 
 | Operation | Meaning |
 |---|---|
-| `ask(Ask)` | put the question in front of the operator; raise on failure |
-| `replies(since)` | return `Reply(event_id, reply_id, verified, text)`; `verified` only when the channel itself established that the operator answered this very question |
+| `ask(Ask)` | put the question in front of the operator; raise on failure. A channel with `binds_replies = True` returns the question's reference (mail: its Message-ID), which the keeper keeps on the grant |
+| `replies(since)` | return `Reply(event_id, reply_id, verified, text, thread="")`; `verified` only when the channel itself established that the operator answered this very question; `thread` the reference of the question answered (binding channels only) |
 
 ```yaml
 # ~/.scitex/security/config.yaml (the keeper's)
 secret_grants:
   allow: ["tmp-*", "dns-admin"]
   deny: []
-  max_ttl: 1h
+  max_ttl: 8h
   channel: command            # or mail, or "package.module:factory"
   channel_options:
     trust_command_verified: true
@@ -104,7 +144,8 @@ secret_grants:
     password_file: ~/.scitex/security/mail-password   # 0600, owned by the keeper
     smtp: {host: smtp.example.org, port: 465, security: ssl}   # or 587 / starttls
     imap: {host: imap.example.org, port: 993}
-    language: en                       # or ja
+    language: ja                       # (default) or en
+    subject: "[SciTeX keeper] {title}" # (default)
     authserv_id: mx.example.org        # optional, see below
 ```
 
@@ -117,6 +158,24 @@ forged. So:
 
 - **The `mail` channel only runs with the `totp` factor.** No setting turns
   that off; the authenticator code is the proof and mail is the carrier.
+- **The thread binds the answer.** Each question gets a random Message-ID made
+  by the keeper and kept on the grant; a verified reply naming it answers that
+  grant without the typed request code, so the operator replies with the six
+  digits of his authenticator only. A reply threaded to another grant's
+  question does not count for this one. A typed code still works and must match.
+- The question is short (the operator reads it on a phone), for example:
+
+  ```text
+  Subject: [SciTeX keeper] 承認? tmp-token → agent-a (30分)
+
+  貸し出し: agent-a（dummy-host）が秘密「tmp-token」を 30分 受け取りたいと依頼しています。
+  エージェントの言葉: 「rotate the dummy record」
+  承認するなら、認証アプリの 6 桁だけを返信してください。拒否は NO（返信しなければ 1時間 後に失効）
+  （照合コード: 399S-QJ9E — 入力不要）
+  ```
+
+  A use policy adds one line (`許される使い方: ...`); use-only requests start
+  with `使用のみ:` and say the value is not handed over.
 - `Authentication-Results` is ignored unless `authserv_id` names the receiving
   server and `trust_authentication_results: true` states that this server
   writes the header itself and strips forged ones. Then any "fail" rejects.

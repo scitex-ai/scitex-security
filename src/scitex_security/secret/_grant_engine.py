@@ -43,6 +43,7 @@ from typing import Callable, List, Optional, Sequence
 from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_channel import EVENT_PREFIX, ApprovalChannel, Ask, ChannelError
 from ._grant_factor import ApprovalFactor, load_factors, parse_decision
+from ._grant_hints import hint
 from ._grant_model import (
     ANSWER_GRACE_S,
     APPROVED,
@@ -57,13 +58,14 @@ from ._grant_model import (
     clean_reason,
     format_ttl,
     hash_code,
+    iso,
     live,
     new_code,
     new_grant_id,
     parse_ttl,
     secret_name,
 )
-from ._grant_settle import settle_reply
+from ._grant_settle import bind_question, settle_all
 from ._use_policy import load_policy
 
 
@@ -108,6 +110,7 @@ class GrantEngine:
         grant.state = state
         grant.closed_at = now
         grant.close_reason = why
+        grant.note(now, state, why)
         self.state.save(grant)
         self.state.audit(state, now, grant=grant, reason=why, **detail)
 
@@ -156,13 +159,15 @@ class GrantEngine:
             now = self.clock()
             grants = self.state.load_all()
             self._sweep(grants, now)
+            stem = name[:-4]
+            limit = format_ttl(self.settings.max_ttl_s)
             if ttl_s > self.settings.max_ttl_s:
                 raise self._refuse(
                     now,
                     caller,
                     name,
-                    f"ttl {format_ttl(ttl_s)} exceeds the limit "
-                    f"{format_ttl(self.settings.max_ttl_s)}",
+                    f"ttl {format_ttl(ttl_s)} exceeds the limit {limit}",
+                    hint("ttl", limit=limit),
                 )
             if not self.settings.requestable(name):
                 raise self._refuse(
@@ -170,14 +175,15 @@ class GrantEngine:
                     caller,
                     name,
                     f"'{name}' is not on the requestable list",
-                    [
-                        "  the keeper's config lists what may be asked for "
-                        "(secret_grants.allow / deny)"
-                    ],
+                    hint("allow", stem=stem),
                 )
             if not self._ciphertext(name).is_file():
                 raise self._refuse(
-                    now, caller, name, f"no restricted secret named '{name}'"
+                    now,
+                    caller,
+                    name,
+                    f"no restricted secret named '{name}'",
+                    hint("missing", stem=stem),
                 )
             try:
                 policy, policy_digest = load_policy(self.settings.store, name)
@@ -191,6 +197,7 @@ class GrantEngine:
                     caller,
                     name,
                     f"grant {dup[0].id} for '{name}' is already {dup[0].state}",
+                    hint("dup", stem=stem, grant=dup[0].id),
                 )
             # The operator answers one question at a time: his authenticator
             # code is not tied to a request, so two open questions would let
@@ -202,17 +209,17 @@ class GrantEngine:
                     name,
                     f"{self.settings.max_pending} requests are already waiting "
                     "for the operator",
+                    hint("pending"),
                 )
-            if (
-                sum(g.state == PENDING for g in mine)
-                >= self.settings.max_pending_per_client
-            ):
+            waiting = [g for g in mine if g.state == PENDING]
+            if len(waiting) >= self.settings.max_pending_per_client:
                 raise self._refuse(
                     now,
                     caller,
                     name,
                     f"this caller already has "
                     f"{self.settings.max_pending_per_client} request(s) waiting",
+                    hint("pending_client", grant=waiting[0].id),
                 )
             for factor in self.factors:
                 if factor.unready():
@@ -222,15 +229,21 @@ class GrantEngine:
                         name,
                         f"approval factor '{factor.name}' is not ready: "
                         f"{factor.unready()}",
+                        hint("factor"),
                     )
-            recent = sum(g.created_at > now - 3600 for g in mine)
-            if recent >= self.settings.max_requests_per_hour:
+            recent = [g.created_at for g in mine if g.created_at > now - 3_600]
+            if len(recent) >= self.settings.max_requests_per_hour:
+                per_hour = self.settings.max_requests_per_hour
                 raise self._refuse(
                     now,
                     caller,
                     name,
-                    f"rate limit: {self.settings.max_requests_per_hour} "
-                    "requests per hour",
+                    f"rate limit: {per_hour} requests per hour",
+                    hint(
+                        "rate",
+                        limit=per_hour,
+                        retry=iso(min(recent) + 3_600) if recent else "an hour",
+                    ),
                 )
 
             grant_id = new_grant_id(now)
@@ -267,7 +280,7 @@ class GrantEngine:
                 policy_sha256=policy_digest or None,
             )
             try:
-                self.channel.ask(
+                ref = self.channel.ask(
                     Ask(
                         grant_id=grant.id,
                         event_id=grant.event_id,
@@ -291,6 +304,8 @@ class GrantEngine:
                 ) from None
             finally:
                 del code
+            if bind_question(self.channel, grant, ref):
+                self.state.save(grant)
             self.state.audit("asked", now, grant=grant, event_id=grant.event_id)
             return grant
 
@@ -326,18 +341,7 @@ class GrantEngine:
     def _settle(
         self, grants: List[Grant], now: float, force: bool, changed: List[Grant]
     ) -> None:
-        pending = {g.event_id: g for g in grants if g.state == PENDING}
-        if not pending or self.channel is None:
-            return
-        # A request about to lapse is read now, whatever the poll interval.
-        closing = any(now >= g.ask_deadline + ANSWER_GRACE_S for g in pending.values())
-        if not force and not closing and not self._due(time.time()):
-            return
-        since = min(g.created_at for g in pending.values()) - 60
-        for reply in self.channel.replies(since):
-            grant = pending.get(reply.event_id)
-            if grant is not None and settle_reply(self, grant, reply, now):
-                changed.append(grant)
+        settle_all(self, grants, now, force, changed)
 
     # --------------------------------------------------------------- status
     def status(
@@ -492,6 +496,7 @@ class GrantEngine:
                 g.state = REVOKED
                 g.closed_at = now
                 g.close_reason = f"revoked by {caller.agent}"
+                g.note(now, REVOKED, g.close_reason)
                 self.state.save(g)
                 self.state.audit(REVOKED, now, grant=g, caller=caller)
             return hits

@@ -233,6 +233,45 @@ def relay(
     stdout.flush()
 
 
-__all__ = ["call", "call_relay", "relay"]
+def relay_review(socket_path: "str | os.PathLike[str]", stdin, stdout) -> None:
+    """Carry ONE console request from ``stdin`` to the keeper (forced command).
+
+    The forced command of the review login used by the operator console on
+    another host (scitex.ai). Only the review operations and their fields
+    pass; the keeper treats the request as a review account's, so the
+    login must be in ``secret_grants.review_users`` and in neither
+    ``relay_users`` nor ``admin_users``. A keeper that does not take it for
+    a review account refuses every operation.
+    """
+    from ._grant_review import REVIEW_FIELDS, REVIEW_OPS
+
+    line = stdin.readline(MAX_CLIENT_LINE + 1)
+    if len(line) > MAX_CLIENT_LINE:
+        raise SecretError("request too large")
+    try:
+        request = json.loads(line or b"{}")
+    except ValueError:
+        raise SecretError("the request is not JSON") from None
+    if not isinstance(request, dict):
+        raise SecretError("the request is not a JSON object")
+    refusal = version_refusal(request, "relay")
+    if refusal is not None:
+        raise refusal
+    op = str(request.get("op") or "")
+    if op not in REVIEW_OPS:
+        raise SecretError(f"{op or '(nothing)'}: not available through the review relay")
+    clean = {
+        k: request[k]
+        for k in REVIEW_FIELDS
+        if k in request and isinstance(request[k], str)
+    }
+    clean["agent"] = check_agent(clean.get("agent") or "operator-console")
+    clean["v"] = PROTOCOL_VERSION
+    answer = _exchange(socket_path, json.dumps(clean).encode(), 30.0)
+    stdout.write(answer + b"\n")
+    stdout.flush()
+
+
+__all__ = ["call", "call_relay", "relay", "relay_review"]
 
 # EOF
