@@ -261,7 +261,9 @@ class MailChannel:
     # ------------------------------------------------------------------- ask
     def ask(self, ask: Ask) -> str:
         """Mail the question; return its Message-ID (kept on the grant)."""
-        title, body = compose(ask, self.language, self.approve_url)
+        title, body = compose(
+            ask, self.language, self.approve_url, self.accepts_replies
+        )
         subject = self.subject.format(title=title, agent=ask.agent)
         message_id = self._send(subject, body, "question")
         # Recorded only after the server took it: the id is what makes a

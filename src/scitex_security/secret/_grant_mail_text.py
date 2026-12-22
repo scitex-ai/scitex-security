@@ -13,7 +13,10 @@ Two kinds of question:
   authenticator's six digits (``approve_totp``);
 * notice mode (``channel_options.approve_url``): the mail carries only who
   asks for what and a link to the operator console page, no code and no
-  reply instructions (``approve_web``); answers by mail are not read.
+  reply instructions (``approve_web``); answers by mail are not read;
+* both (``approve_url`` with ``mail_replies: true``): the link first, then the
+  reply with six digits as the way out when the page does not open
+  (``approve_web_or_mail``).
 """
 
 from __future__ import annotations
@@ -42,6 +45,10 @@ TEXT = {
         "code": "(match code: {code} — no need to type it)",
         "approve_web": "Approve or refuse on the SciTeX page (logged in): {url}\n"
         "Do not reply to this mail. Unanswered, it lapses after {window}.",
+        "approve_web_or_mail": "Approve or refuse on the SciTeX page (logged in): "
+        "{url}\n"
+        "If the page does not open, reply with just the 6 digits from your "
+        "authenticator app, or NO to refuse. Unanswered, it lapses after {window}.",
     },
     "ja": {
         "title": "承認? {name} → {agent} ({ttl})",
@@ -60,6 +67,10 @@ TEXT = {
         "code": "（照合コード: {code} — 入力不要）",
         "approve_web": "承認・拒否は SciTeX のページで（ログインして）: {url}\n"
         "このメールへの返信は不要です。{window} 後に失効します。",
+        "approve_web_or_mail": "承認・拒否は SciTeX のページで（ログインして）: "
+        "{url}\n"
+        "ページが開かないときは、認証アプリの 6 桁だけを返信しても承認できます。"
+        "拒否は NO（返信しなければ {window} 後に失効）",
     },
 }
 
@@ -70,7 +81,9 @@ def _question_key(ask: Ask, fields: dict) -> str:
     return "question_both" if getattr(ask, "releasable", True) else "question_use"
 
 
-def compose(ask: Ask, language: str, approve_url: str = "") -> "tuple[str, str]":
+def compose(
+    ask: Ask, language: str, approve_url: str = "", mail_replies: bool = False
+) -> "tuple[str, str]":
     """(title, body) of the question: at most five short lines, read on a
     phone. Who asks, which secret and for how long (and whether the value
     is released), the agent's reason marked as its words, how to answer.
@@ -78,7 +91,9 @@ def compose(ask: Ask, language: str, approve_url: str = "") -> "tuple[str, str]"
     reply does not need it (``_grant_factor``).
 
     With ``approve_url`` the mail is a notice: the link to the console page
-    instead of reply instructions, and no code of any kind."""
+    instead of reply instructions, and no code of any kind. With
+    ``mail_replies`` as well, it also says that six digits by reply work: a
+    mail that is read for answers must not tell him not to answer."""
     words = TEXT[language]
 
     def span(seconds: int) -> str:
@@ -104,7 +119,8 @@ def compose(ask: Ask, language: str, approve_url: str = "") -> "tuple[str, str]"
         words["reason"].format(**fields),
     ]
     if approve_url:
-        tail = [words["approve_web"].format(url=approve_url, window=fields["window"])]
+        key = "approve_web_or_mail" if mail_replies and totp else "approve_web"
+        tail = [words[key].format(url=approve_url, window=fields["window"])]
     else:
         tail = [
             words["approve_totp" if totp else "approve"].format(**fields),
