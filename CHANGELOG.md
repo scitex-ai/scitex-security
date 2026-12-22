@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-22
+
 ### Fixed
 
 - `exec-http` could return part of an upstream reply as if it were the whole
