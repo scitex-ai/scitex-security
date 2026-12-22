@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-22
+
 ### Fixed
 
 - `serve-proxy` no longer leaves its private directory (socket, TCP key
@@ -15,6 +17,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   outside the cleanup and also left the previous SIGTERM handler in place.
   Creating the directory, announcing and serving now all sit inside the
   cleanup; a second SIGTERM is ignored while cleaning up.
+
+## [0.10.0] - 2026-12-22
 
 ### Added
 
@@ -35,17 +39,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   review account (forced `relay-review`, key, sshd `Match` block, firewall
   rule from the hub's address, `review_users` + `approve_url`, keeper
   restart), each step verified; `--dry-run` changes nothing.
-
-### Changed
-
-- The Django review form asks for the authenticator code only (no request
-  code) and has a Refuse button. Mail wording moved to
-  `secret/_grant_mail_text.py` (re-exported from `_grant_mail`).
-
-## [0.10.0] - 2026-12-22
-
-### Added
-
 - `secret exec NAME [--env VAR ...] [--ttl] [--reason] [--real-binary PATH]
   [--dry-run] -- CMD ...`: THE way an agent uses a borrowed secret. Reuses
   the caller's live grant (no new approval) or asks and waits, prints each
@@ -68,6 +61,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The Django review form asks for the authenticator code only (no request
+  code) and has a Refuse button. Mail wording moved to
+  `secret/_grant_mail_text.py` (re-exported from `_grant_mail`).
 - Session-friendly defaults (the operator's decision, 2026-12-22):
   `max_reads` 0 (any number of reads until expiry; was 1), `default_ttl`
   2h (was 30m), `max_ttl` 8h (was 1h; ceiling still 24h),
