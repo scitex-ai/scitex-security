@@ -7,6 +7,28 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Approve on the console page instead of by mail: `review.approve` needs
+  only the grant the operator picked and his authenticator code (window
+  `review_totp_max_age`, default 60 s); `review.deny` refuses with one tap.
+  Audited as `console-review` / `console-deny` with `via: console`; a wrong
+  console code is shown on the page, not mailed. Design:
+  `docs/keeper-web-approval.md`.
+- `secret relay-review`: forced command for a console on another host
+  (scitex.ai); passes only the review operations and their fields. Django:
+  `SCITEX_SECURITY_KEEPER_REVIEW_RELAY`.
+- Mail notice mode: `channel_options.approve_url` makes the question a
+  notice with that link and no code; `mail_replies` (default false with
+  `approve_url`) stops reading the mailbox for answers. `serve-grants`
+  refuses notice mode without `review_users`.
+
+### Changed
+
+- The Django review form asks for the authenticator code only (no request
+  code) and has a Refuse button. Mail wording moved to
+  `secret/_grant_mail_text.py` (re-exported from `_grant_mail`).
+
 ## [0.10.0] - 2026-12-22
 
 ### Added

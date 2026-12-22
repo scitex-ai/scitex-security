@@ -15,7 +15,10 @@ only when EVERY configured factor accepts the same answer.
     ``In-Reply-To`` / ``References`` name the Message-ID of THIS grant's
     question (``Grant.question_ref``). Either way anyone who can read the
     question has it: it binds, it does not authenticate. A code that is
-    typed must match, even in a threaded reply.
+    typed must match, even in a threaded reply. On the operator console
+    (``_grant_review``) the grant is the one the operator chose on the page,
+    passed by the review account as ``bound_grant``; no channel reply can
+    carry that proof (``settle_reply``).
 
 ``totp``
     A 6-digit code from the operator's authenticator app (RFC 6238,
@@ -29,6 +32,8 @@ only when EVERY configured factor accepts the same answer.
     * The window is ``totp_max_age`` back (default 5 minutes: the answer
       travels by mail and is read at the next poll) and one step ahead
       (clock drift). ``totp_max_age: 30s`` gives the strict RFC window.
+      A code typed on the console page arrives at once and gets
+      ``review_totp_max_age`` (default 60 s) instead.
     * Five wrong codes in ten minutes lock the factor for the rest of
       those ten minutes; ten in a day lock it until the operator unlocks it
       on the keeper (``secret enroll-totp --unlock``), and he is told.
@@ -158,6 +163,12 @@ class CodeFactor:
 
     def verify(self, grant, proof: Mapping[str, str], now: float) -> Verdict:
         typed = proof.get("code", "")
+        bound = str(proof.get("bound_grant", "") or "")
+        if bound and not typed:
+            # Set only by the console path: the grant the operator picked.
+            if hmac.compare_digest(bound.encode(), str(grant.id).encode()):
+                return Verdict(True)
+            return Verdict(False, "an approval for another request")
         if typed:
             # A code that was typed must be this grant's, threaded or not.
             return (
@@ -287,7 +298,9 @@ class TotpStore:
         self._save(data)
 
     # verification ---------------------------------------------------------
-    def _check(self, data: dict, code: str, now: float) -> Verdict:
+    def _check(
+        self, data: dict, code: str, now: float, max_age_s: Optional[int] = None
+    ) -> Verdict:
         fails: List[float] = [t for t in data.get("failures", []) if t > now - DAY_S]
         data["failures"] = fails
         if data.get("locked"):
@@ -301,7 +314,8 @@ class TotpStore:
         code = "".join(ch for ch in str(code) if ch.isdigit())
         key = self._key(data)
         newest = int(now // PERIOD_S) + AHEAD_STEPS
-        oldest = max(0, int((now - self.max_age_s) // PERIOD_S))
+        age = self.max_age_s if max_age_s is None else max(PERIOD_S, int(max_age_s))
+        oldest = max(0, int((now - age) // PERIOD_S))
         last = int(data.get("last_step", 0))
         hit = None
         if len(code) == DIGITS:
@@ -330,11 +344,15 @@ class TotpStore:
         data["failures"] = []
         self._save(data)
 
-    def verify(self, code: str, now: float) -> Verdict:
+    def verify(
+        self, code: str, now: float, max_age_s: Optional[int] = None
+    ) -> Verdict:
+        """Check one code; ``max_age_s`` sets this answer's window (at
+        least one step) instead of the store's."""
         data = self._load()
         if data is None or not data.get("confirmed"):
             return Verdict(False, "no authenticator is enrolled", counts=False)
-        verdict = self._check(data, code, now)
+        verdict = self._check(data, code, now, max_age_s)
         self._save(data)
         return verdict
 
@@ -361,7 +379,10 @@ class TotpFactor:
         return "no authenticator is enrolled (on the keeper: secret enroll-totp)"
 
     def verify(self, grant, proof: Mapping[str, str], now: float) -> Verdict:
-        return self.store.verify(proof.get("totp", ""), now)
+        max_age = proof.get("totp_max_age_s")
+        return self.store.verify(
+            proof.get("totp", ""), now, int(max_age) if max_age else None
+        )
 
 
 # ------------------------------------------------------------------- loading

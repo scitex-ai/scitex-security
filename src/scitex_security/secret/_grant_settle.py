@@ -67,13 +67,26 @@ def bind_question(channel, grant: Grant, ref) -> bool:
     return False
 
 
-def settle_reply(engine, grant: Grant, reply, now: float) -> bool:
+def settle_reply(
+    engine,
+    grant: Grant,
+    reply,
+    now: float,
+    *,
+    bound_grant: str = "",
+    totp_max_age_s: "int | None" = None,
+) -> bool:
     """Apply ``reply`` to ``grant``; True when the grant left ``pending``.
 
     Call with the state lock held. A reply is looked at once; only a reply
     the channel verified can decide anything; every factor sees an
     approving answer even after one refused it, so that a factor which
     uses up what it is shown (an authenticator code) does so here too.
+
+    ``bound_grant`` and ``totp_max_age_s`` are for the operator console
+    only (``_grant_review``): the grant the operator chose on the page, and
+    the narrower authenticator window of an answer that did not travel by
+    mail. Channel replies never set them (``settle_all``).
     """
     if reply.reply_id in grant.seen_replies:
         return False
@@ -106,6 +119,10 @@ def settle_reply(engine, grant: Grant, reply, now: float) -> bool:
     binds = getattr(engine.channel, "binds_replies", False) is True
     thread = str(getattr(reply, "thread", "") or "") if binds else ""
     proof = {"code": code, "totp": totp_code, "thread": thread}
+    if bound_grant:
+        proof.update(bound_grant=bound_grant, thread="")
+    if totp_max_age_s:
+        proof["totp_max_age_s"] = int(totp_max_age_s)
     seen = [(f.name, f.verify(grant, proof, now)) for f in engine.factors]
     for _name, verdict_ in seen:
         if verdict_.alert:
@@ -124,6 +141,7 @@ def settle_reply(engine, grant: Grant, reply, now: float) -> bool:
             reply_id=reply.reply_id,
             factors=[n for n, _ in seen],
             expires_at_epoch=int(grant.expires_at),
+            via="console" if bound_grant else None,
         )
         return True
     if any(v.counts for _, v in refused):
@@ -138,11 +156,15 @@ def settle_reply(engine, grant: Grant, reply, now: float) -> bool:
         bad_codes=grant.bad_codes or None,
     )
     keys = kinds(refused)
+    # The console shows the reason on the page it was typed into: no mail.
+    explain = not bound_grant
     if grant.bad_codes >= MAX_BAD_CODES:
         engine._close(grant, DENIED, "too many wrong codes", now)
-        reject(engine, grant, reply, keys + ["too_many"], now, final=True)
+        if explain:
+            reject(engine, grant, reply, keys + ["too_many"], now, final=True)
         return True
-    reject(engine, grant, reply, keys, now)
+    if explain:
+        reject(engine, grant, reply, keys, now)
     return False
 
 

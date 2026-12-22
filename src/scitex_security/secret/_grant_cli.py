@@ -392,6 +392,13 @@ def serve_cmd(
         relay_uids = uids(tuple(relay_users) + settings.relay_users)
         admin_uids = uids(tuple(admin_users) + settings.admin_users)
         review_uids = uids(settings.review_users)
+        if getattr(channel, "accepts_replies", True) is False and not review_uids:
+            raise SecretError(
+                "the approval channel only notifies (approve_url) and no console "
+                "account can answer: nothing could ever be approved",
+                ["  on the keeper: secret_grants.review_users: [<review account>]"],
+                code=2,
+            )
         if dry_run:
             check = getattr(channel, "check", None)
             if check is not None:

@@ -262,6 +262,8 @@ class GrantSettings:
     channel_options: dict = field(default_factory=dict)
     factors: tuple = ("code", "totp")  # what an answer must prove
     totp_max_age_s: int = 300
+    #: Authenticator window for a code typed on the console page (no mail delay).
+    review_totp_max_age_s: int = 60
     relay: tuple = ()  # command that reaches a keeper on another host
     # agent-blind use (``_grant_use``), keeper side
     upstream_ca_file: Optional[Path] = None  # trust only this CA bundle
@@ -341,6 +343,7 @@ class GrantSettings:
             channel_options=dict(options),
             factors=_globs(sec.get("factors", ("code", "totp"))),
             totp_max_age_s=parse_ttl(sec.get("totp_max_age", "5m")),
+            review_totp_max_age_s=parse_ttl(sec.get("review_totp_max_age", "60s")),
             relay=tuple(shlex.split(relay))
             if isinstance(relay, str)
             else _globs(relay),

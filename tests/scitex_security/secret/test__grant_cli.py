@@ -209,6 +209,50 @@ def test_serve_grants_dry_run_checks_the_settings_and_exits(ge):
     ) == (0, True, False)
 
 
+def _notice_mail(ge, **extra) -> None:
+    """A mail channel in notice mode (nothing is sent: --dry-run stops first)."""
+    ge.write_config(
+        channel="mail",
+        factors=["code", "totp"],
+        channel_options={
+            "address": "keeper@example.invalid",
+            "operator": "operator@example.invalid",
+            "password_file": str(ge.root / "no-password"),
+            "smtp": {"host": "127.0.0.1", "port": 9, "security": "none"},
+            "imap": {"host": "127.0.0.1", "port": 9, "security": "none"},
+            "approve_url": "https://scitex.example/security/keeper/review/",
+        },
+        **extra,
+    )
+
+
+def test_serve_grants_refuses_a_notice_channel_without_a_console_account(ge):
+    # Arrange
+    _notice_mail(ge)
+    # Act
+    r = ge.cli("serve-grants", "--socket", str(ge.root / "k.sock"), "--dry-run")
+    # Assert
+    assert (
+        r.returncode,
+        "nothing could ever be approved" in r.stderr.decode(),
+        "review_users" in r.stderr.decode(),
+    ) == (2, True, True)
+
+
+def test_serve_grants_accepts_a_notice_channel_with_a_console_account(ge):
+    # Arrange: the review account must exist; this uid stands in for it.
+    import os
+
+    _notice_mail(ge, review_users=[str(os.getuid())])
+    # Act
+    r = ge.cli("serve-grants", "--socket", str(ge.root / "k.sock"), "--dry-run")
+    # Assert: past the check, the dry run fails only at the SMTP login.
+    assert (
+        "nothing could ever be approved" in r.stderr.decode(),
+        "mail channel" in r.stderr.decode(),
+    ) == (False, True)
+
+
 def test_serve_grants_without_a_socket_is_a_usage_error(ge):
     # Arrange
     args = ("serve-grants",)

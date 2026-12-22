@@ -24,6 +24,13 @@ with IMAP and SMTP over TLS works.
         subject: "[SciTeX keeper] {title}"  # default
         authserv_id: mx.example.org        # optional: who must have judged the mail
         trust_authentication_results: false   # see below
+        approve_url: https://example.org/security/keeper/review/  # optional
+        mail_replies: false                # default: false with approve_url
+
+With ``approve_url`` the question is a notice linking to the operator
+console (``_grant_review``): no code, no reply instructions, and, unless
+``mail_replies: true``, the mailbox is never read for answers. Wording:
+``_grant_mail_text``.
 
 A reply is ``verified`` when ALL of these hold:
 
@@ -80,7 +87,8 @@ from pathlib import Path
 from typing import List, Mapping, Optional
 
 from ._grant_channel import Ask, ChannelError, Reply
-from ._grant_model import format_ttl, show_code
+from ._grant_mail_text import TEXT, compose, plain_text
+from ._grant_model import format_ttl
 
 MAX_MESSAGE_BYTES = 1024 * 1024
 MAX_MESSAGES = 50
@@ -88,42 +96,6 @@ MAX_SENT = 500
 LOCAL_HOSTS = ("127.0.0.1", "::1", "localhost")
 _MSGID = re.compile(r"<[^<>\s]+>")
 _VERDICT = re.compile(r"\b(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.I)
-
-TEXT = {
-    "en": {
-        "title": "approve? {name} → {agent} ({ttl})",
-        "question": "RELEASE: {agent} ({host}) asks to receive secret '{name}' "
-        "for {ttl}.",
-        "question_use": "USE ONLY: {agent} ({host}) asks to use secret '{name}' "
-        "for {ttl} (the value is never released).",
-        "question_both": "RELEASE: {agent} ({host}) asks to receive secret "
-        "'{name}' for {ttl} (it may also use it through the keeper).",
-        "use": "Allowed use: {use}",
-        "reason": 'Agent\'s words: "{reason}"',
-        "approve_totp": "To approve, reply with just the 6 digits from your "
-        "authenticator app. To refuse, reply NO (unanswered, it lapses after "
-        "{window}).",
-        "approve": 'To approve, reply "OK {code}". To refuse, reply NO '
-        "(unanswered, it lapses after {window}).",
-        "code": "(match code: {code} — no need to type it)",
-    },
-    "ja": {
-        "title": "承認? {name} → {agent} ({ttl})",
-        "question": "貸し出し: {agent}（{host}）が秘密「{name}」を {ttl} "
-        "受け取りたいと依頼しています。",
-        "question_use": "使用のみ: {agent}（{host}）が秘密「{name}」を {ttl} "
-        "使いたいと依頼しています（値は渡しません）。",
-        "question_both": "貸し出し: {agent}（{host}）が秘密「{name}」を {ttl} "
-        "受け取りたいと依頼しています（キーパー経由の使用も可）。",
-        "use": "許される使い方: {use}",
-        "reason": "エージェントの言葉: 「{reason}」",
-        "approve_totp": "承認するなら、認証アプリの 6 桁だけを返信してください。"
-        "拒否は NO（返信しなければ {window} 後に失効）",
-        "approve": "承認するなら「OK {code}」と返信してください。"
-        "拒否は NO（返信しなければ {window} 後に失効）",
-        "code": "（照合コード: {code} — 入力不要）",
-    },
-}
 
 
 def _need(options: Mapping, key: str) -> str:
@@ -149,63 +121,6 @@ def _server(options: Mapping, key: str, port: int) -> "tuple[str, int, str]":
     return host, int(section.get("port") or port), security
 
 
-def _question_key(ask: Ask, fields: dict) -> str:
-    if not fields["use"]:
-        return "question"
-    return "question_both" if getattr(ask, "releasable", True) else "question_use"
-
-
-def compose(ask: Ask, language: str) -> "tuple[str, str]":
-    """(title, body) of the question: at most five short lines, read on a
-    phone. Who asks, which secret and for how long (and whether the value
-    is released), the agent's reason marked as its words, how to answer.
-    The request code is only a last line for older replies: a threaded
-    reply does not need it (``_grant_factor``)."""
-    words = TEXT[language]
-
-    def span(seconds: int) -> str:
-        text = format_ttl(seconds)
-        if language != "ja":
-            return text
-        return text[:-1] + {"s": "秒", "m": "分", "h": "時間"}[text[-1]]
-
-    fields = {
-        "name": ask.name[:-4] if ask.name.endswith(".gpg") else ask.name,
-        "agent": ask.agent,
-        "ttl": span(ask.ttl_s),
-        "code": show_code(ask.code),
-        "reason": ask.reason,
-        "host": ask.host,
-        "window": span(ask.answer_within_s),
-        "use": getattr(ask, "use", ""),
-    }
-    totp = "totp" in ask.factors
-    lines = [
-        words[_question_key(ask, fields)].format(**fields),
-        *([words["use"].format(**fields)] if fields["use"] else []),
-        words["reason"].format(**fields),
-        words["approve_totp" if totp else "approve"].format(**fields),
-        *([words["code"].format(**fields)] if totp else []),
-    ]
-    return words["title"].format(**fields), "\n".join(lines) + "\n"
-
-
-def plain_text(message) -> str:
-    """The reply's text: its text/plain part, else its HTML without tags."""
-    part = message.get_body(preferencelist=("plain", "html"))
-    if part is None:
-        return ""
-    try:
-        text = part.get_content()
-    except (LookupError, ValueError):
-        return ""
-    if part.get_content_type() == "text/html":
-        text = re.sub(r"(?is)<(script|style).*?</\1>", "", text)
-        text = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr)>", "\n", text)
-        text = re.sub(r"<[^>]+>", "", text)
-    return text.replace("\r\n", "\n")
-
-
 class MailChannel:
     """Ask by SMTP, read answers by IMAP, from the keeper's own mailbox."""
 
@@ -215,8 +130,24 @@ class MailChannel:
     #: A verified reply threaded to a question's Message-ID is bound to that
     #: question's grant: the operator types only his authenticator code.
     binds_replies = True
+    #: Whether answers are read from the mailbox (False: notice mode).
+    accepts_replies = True
 
     def __init__(self, options: Mapping):
+        # Notice mode: the mail links to the console page and answers by
+        # mail are not read at all, so a mail reply can never approve.
+        self.approve_url = str(options.get("approve_url") or "")
+        if self.approve_url and not re.fullmatch(r"https://[^\s<>\"']+", self.approve_url):
+            raise ChannelError("channel_options.approve_url: use an https:// URL")
+        replies = options.get("mail_replies", not self.approve_url)
+        if not isinstance(replies, bool):
+            raise ChannelError("channel_options.mail_replies: use true or false")
+        if not replies and not self.approve_url:
+            raise ChannelError(
+                "channel_options.mail_replies: false needs approve_url "
+                "(the operator must be told where to answer)"
+            )
+        self.accepts_replies = self.binds_replies = replies
         self.address = _need(options, "address").lower()
         self.operator = _need(options, "operator").lower()
         self.username = str(options.get("username") or self.address)
@@ -330,7 +261,7 @@ class MailChannel:
     # ------------------------------------------------------------------- ask
     def ask(self, ask: Ask) -> str:
         """Mail the question; return its Message-ID (kept on the grant)."""
-        title, body = compose(ask, self.language)
+        title, body = compose(ask, self.language, self.approve_url)
         subject = self.subject.format(title=title, agent=ask.agent)
         message_id = self._send(subject, body, "question")
         # Recorded only after the server took it: the id is what makes a
@@ -373,7 +304,8 @@ class MailChannel:
             raise ChannelError(
                 f"mail channel: SMTP login failed ({type(exc).__name__})"
             ) from None
-        self._imap_do(lambda client, validity: None)
+        if self.accepts_replies:  # notice mode never opens the mailbox
+            self._imap_do(lambda client, validity: None)
 
     # --------------------------------------------------------------- replies
     def _judge(self, message, sent: Mapping) -> "Optional[tuple[str, bool, str]]":
@@ -445,6 +377,8 @@ class MailChannel:
             ) from None
 
     def replies(self, since: float) -> List[Reply]:
+        if not self.accepts_replies:
+            return []  # notice mode: answers come from the console only
         sent = self._sent()
         # Only questions that can still be open: those sent since ``since``
         # (with a day of slack for clocks).
