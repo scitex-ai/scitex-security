@@ -41,6 +41,21 @@ def test_the_notice_links_to_the_console_and_carries_no_code(language):
     ) == (True, False, False, False)
 
 
+@pytest.mark.parametrize("language", ["ja", "en"])
+def test_with_mail_replies_the_notice_also_says_how_to_answer_by_mail(language):
+    # Arrange
+    no_reply = {"ja": "返信は不要", "en": "Do not reply"}[language]
+    # Act
+    _, body = compose(TWO_FACTOR, language, approve_url=URL, mail_replies=True)
+    # Assert
+    assert (
+        URL in body,
+        bool(re.search(r"6 桁|6 digits", body)),
+        no_reply in body,
+        "ABCD" in body,
+    ) == (True, True, False, False)
+
+
 def test_without_a_url_the_question_is_unchanged():
     # Arrange
     ask = TWO_FACTOR
@@ -77,6 +92,15 @@ def test_a_notice_channel_can_still_read_answers_when_told_to(mail):
     replies = channel.replies(0)
     # Assert
     assert [r.text.strip() for r in replies] == ["123456"]
+
+
+def test_the_mailed_notice_offers_the_reply_only_when_replies_are_read(mail):
+    # Arrange
+    channel = mail.channel(language="en", approve_url=URL, mail_replies=True)
+    # Act
+    channel.ask(TWO_FACTOR)
+    # Assert
+    assert "reply with just the 6 digits" in mail.question().get_content()
 
 
 @pytest.mark.parametrize(

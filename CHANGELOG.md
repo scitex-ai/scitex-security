@@ -7,6 +7,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-22
+
+### Fixed
+
+- With both `channel_options.approve_url` and `mail_replies: true`, the
+  question mail said "do not reply" although a reply with the six digits
+  approves. It now gives the page link first and the reply as the way out
+  when the page does not open.
+
 ## [0.10.2] - 2026-12-22
 
 ### Fixed
