@@ -108,6 +108,9 @@ class Reply:
     #: The keeper-generated question reference (mail: Message-ID) this reply
     #: answers, set only by a channel that binds replies by thread.
     thread: str = ""
+    #: The reply's own reference (mail: its Message-ID), so that the keeper
+    #: can answer it in the same thread ('' = unknown).
+    message_id: str = ""
 
 
 @runtime_checkable

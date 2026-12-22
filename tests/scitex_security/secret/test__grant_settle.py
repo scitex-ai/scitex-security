@@ -243,15 +243,19 @@ def _mail_engine(stored, **options):
     return box, clock, engine
 
 
-@pytest.mark.parametrize("header", ["In_Reply_To", "References"])
-def test_by_mail_the_six_digits_in_a_threaded_reply_approve(stored, header):
+@pytest.mark.parametrize(
+    "shape",
+    [
+        {"In_Reply_To": "{mid}"},
+        {"In_Reply_To": "<other@example.invalid>", "References": "<a@b> {mid}"},
+    ],
+)
+def test_by_mail_the_six_digits_in_a_threaded_reply_approve(stored, shape):
     # Arrange
     box, clock, engine = _mail_engine(stored)
     engine.request("tmp-token", REASON, "30m", CALLER)
     mid = str(box.question()["Message-ID"])
-    threading = {header: mid}
-    if header == "References":
-        threading = {"In_Reply_To": "<other@example.invalid>", header: f"<a@b> {mid}"}
+    threading = {k: v.format(mid=mid) for k, v in shape.items()}
     box.answer(f"{app_code(clock)}\n\n> quoted question", **threading)
     # Act
     (grant,) = engine.poll(force=True)

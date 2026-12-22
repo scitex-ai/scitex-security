@@ -167,8 +167,12 @@ class CodeFactor:
             )
         thread = str(proof.get("thread", "") or "")
         ref = str(getattr(grant, "question_ref", "") or "")
-        if thread and ref:
-            if hmac.compare_digest(thread.encode(), ref.encode()):
+        # The question, or one of the keeper's "could not approve" mails
+        # about this grant (``Grant.thread_refs``, made by the keeper too).
+        refs = [ref, *getattr(grant, "thread_refs", ())] if ref else []
+        if thread and refs:
+            hits = [hmac.compare_digest(thread.encode(), str(r).encode()) for r in refs]
+            if any(hits):
                 return Verdict(True)
             return Verdict(False, "a reply to another request's question")
         return Verdict(False, "wrong code")

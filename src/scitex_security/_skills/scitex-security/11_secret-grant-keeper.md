@@ -23,37 +23,33 @@ scitex-security keeper list-grants     # 貸出の状況 / current grants
 scitex-security keeper allow PATTERN   # 貸出可にする / make lendable
 ```
 
-Nothing to remember: the unit (`scitex-security-keeper.service`, or the
-original `scitex-security-grants.service`) is read with `systemctl cat` for its
-`User=`, venv (`ExecStart=`), `--socket` and `Environment=`; the account's home
-comes from the password database; config is `<home>/.scitex/security/config.yaml`
-and the store `<home>/.scitex/security/restricted/store` (or what the config
-says). A command needing the keeper's files re-runs itself as that account:
-`sudo -u <user> -H <venv>/bin/scitex-security keeper ...` (an argv list).
+Nothing to remember: the unit (`scitex-security-keeper.service`, or the old
+`scitex-security-grants.service`) is read with `systemctl cat` (`User=`,
+venv, `--socket`, `Environment=`); config and store sit under the account's
+`~/.scitex/security/`. A command needing the keeper's files re-runs itself
+as that account via `sudo -u <user> -H <venv>/bin/scitex-security keeper ...`.
 
 - `list` shows names, dates and sizes (never contents) and 貸出可/不可 under
   the current `allow`/`deny`. `add NAME` is `secret encrypt --restricted -t
   NAME.gpg` (hidden prompt, or stdin; `--replace`) and prints the exact
-  `keeper allow NAME` when no pattern matches. `add NAME --dry-run` checks
-  the name and prints the target path and lendability, reading no value and
-  writing nothing. Replacing a stored secret asks on the terminal first;
-  `--yes`/`-y` skips that (needed when the value is piped and no terminal).
-- `list-grants` shows every grant of every caller, open and closed.
+  `keeper allow NAME` when no pattern matches. `--dry-run` checks the name,
+  path and lendability, reading and writing nothing. Replacing asks on the
+  terminal first; `--yes`/`-y` skips that (for a piped value).
+- `list-grants`: every grant of every caller.
 - `allow` alone prints allow/deny. `allow PATTERN` / `allow --remove PATTERN`
-  edit `secret_grants.allow` (other keys kept; atomic; mode and owner kept;
-  previous text in `config.yaml.prev`, since comments are not kept), then
-  restart the unit when run as root, else print the one restart command.
-- `login-guide --install` writes `/etc/profile.d/scitex-security-keeper.sh`,
-  which prints the five lines above at every interactive login (root's too).
+  edit `secret_grants.allow` (other keys kept; atomic, mode/owner kept; old
+  text in `config.yaml.prev`), then restart the unit as root, else print
+  the restart command.
+- `login-guide --install` writes `/etc/profile.d/scitex-security-keeper.sh`
+  (the five lines above at every interactive login).
+- `configure [--set KEY=VALUE ...] [--dry-run]` shows or tunes the lending
+  limits the same way: [16_secret-exec.md](16_secret-exec.md).
 - `migrate-names` (dry run by default; `--apply` as root) renames the account
   `scitex-grants` to `scitex-security` and the unit to
-  `scitex-security-keeper.service`: new system account in the same socket
-  group (clients keep access), `/opt` and `/var/lib` dirs moved and chowned,
-  venv script paths, the keeper config and relay `authorized_keys` rewritten
-  (each kept as `.pre-migrate`), new unit written, old one disabled, new one
-  started and verified active. A rollback note goes to
+  `scitex-security-keeper.service` (paths, config and relay
+  `authorized_keys` rewritten, kept as `.pre-migrate`; verified active). Rollback note:
   `/root/scitex-security-keeper-migrate-rollback.txt`; `userdel scitex-grants`
-  and removing the old unit file stay manual steps.
+  and removing the old unit file stay manual.
 
 ## Keeper
 
@@ -127,7 +123,7 @@ first line. A channel has two operations (contract version 1):
 secret_grants:
   allow: ["tmp-*", "dns-admin"]
   deny: []
-  max_ttl: 1h
+  max_ttl: 8h
   channel: command            # or mail, or "package.module:factory"
   channel_options:
     trust_command_verified: true

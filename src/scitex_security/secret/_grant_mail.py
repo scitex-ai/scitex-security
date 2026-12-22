@@ -298,8 +298,11 @@ class MailChannel:
             raise
         return client
 
-    def _send(self, subject: str, body: str, what: str) -> str:
+    def _send(self, subject: str, body: str, what: str, **thread: str) -> str:
         message = EmailMessage()
+        for header, value in thread.items():  # In_Reply_To, References
+            if value:
+                message[header.replace("_", "-")] = value
         message["From"] = self.address
         message["To"] = self.operator
         message["Subject"] = subject
@@ -338,6 +341,28 @@ class MailChannel:
     def alert(self, text: str) -> None:
         """Tell the operator something he must know (a locked factor)."""
         self._send(f"[scitex-security] ALERT: {text[:120]}", text + "\n", "alert")
+
+    def reject(self, grant, reply, text: str) -> str:
+        """Tell the operator, in the thread of his reply, that it did not
+        count (``_grant_reject``); return the mail's Message-ID. A reply to
+        THIS mail is bound to ``grant`` like a reply to its question."""
+        name = grant.name[:-4] if grant.name.endswith(".gpg") else grant.name
+        ttl = format_ttl(grant.ttl_s)
+        if self.language == "ja":  # as the question's subject said it
+            ttl = ttl[:-1] + {"s": "秒", "m": "分", "h": "時間"}[ttl[-1]]
+        title = TEXT[self.language]["title"].format(
+            name=name, agent=grant.agent, ttl=ttl
+        )
+        refs = " ".join(r for r in (grant.question_ref, reply.message_id) if r)
+        message_id = self._send(
+            "Re: " + self.subject.format(title=title, agent=grant.agent),
+            text + "\n",
+            "rejection notice",
+            In_Reply_To=reply.message_id or grant.question_ref,
+            References=refs,
+        )
+        self._remember(message_id, grant.event_id)
+        return message_id
 
     def check(self) -> None:
         """Log in to both servers (and out again), so wrong settings or a
@@ -469,6 +494,9 @@ class MailChannel:
                         verified=judged[1],
                         text=plain_text(message),
                         thread=judged[2],
+                        message_id=" ".join(
+                            _MSGID.findall(str(message.get("Message-ID", "")))[:1]
+                        ),
                     )
                 )
             return out

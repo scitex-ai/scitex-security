@@ -9,7 +9,36 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [0.10.0] - 2026-12-22
 
+### Added
+
+- `secret exec NAME [--env VAR ...] [--ttl] [--reason] [--real-binary PATH]
+  [--dry-run] -- CMD ...`: THE way an agent uses a borrowed secret. Reuses
+  the caller's live grant (no new approval) or asks and waits, prints each
+  refusal as it happens, runs CMD with the value in its environment
+  (`github-*`: `GH_TOKEN` + `GITHUB_TOKEN`), exits with CMD's status, never
+  prints the value. Warns loudly when CMD resolves to a script/wrapper.
+- Fail loud to the operator: a VERIFIED reply refused by a factor (wrong,
+  stale or used authenticator code, another request's thread, lockout,
+  unreadable first line) or arriving after the request lapsed gets ONE
+  Japanese notice threaded to his reply (reason, what to send, until when;
+  at most one per grant per 5 minutes; digits never echoed). New six digits
+  in reply to that notice approve the open grant (`Grant.thread_refs`).
+- Fail loud to the agent: every outcome is a note on the grant (`notes`,
+  `last_refusal` in `grant-status`), kept after a revoke; `grant-wait` /
+  `request --wait` print notes as they appear. Every refused request names
+  what to do instead (`_grant_hints`).
+- `keeper configure [--set KEY=VALUE ...] [--dry-run]`: show or tune the
+  lending limits in the keeper config (atomic, mode/owner kept, restart as
+  root), for deployments that pin the old strict values.
+
 ### Changed
+
+- Session-friendly defaults (the operator's decision, 2026-12-22):
+  `max_reads` 0 (any number of reads until expiry; was 1), `default_ttl`
+  2h (was 30m), `max_ttl` 8h (was 1h; ceiling still 24h),
+  `max_requests_per_hour` 20 (was 5). Explicit config values still win.
+  Approval, TOTP, allow/deny, one live grant per caller+secret and
+  `max_pending` 1 are unchanged.
 
 - Approving by mail takes only the authenticator's six digits. The `code`
   factor is now also satisfied by the reply's threading on a channel that
