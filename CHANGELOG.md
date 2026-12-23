@@ -7,6 +7,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-23
+
+### Added
+
+- `secret relay-review --pending-only`: a forced command for a login that must
+  only notice that a request waits. It passes `review.pending` alone and cuts
+  the answer to the grant ids; approving and refusing are not available.
+
 ## [0.11.1] - 2026-12-23
 
 ### Changed
