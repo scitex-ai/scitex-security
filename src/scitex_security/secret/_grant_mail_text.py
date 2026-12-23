@@ -113,7 +113,7 @@ _OWN_SIGNS = str.maketrans(
         **dict.fromkeys("「」『』\"", "'"),
         **dict.fromkeys("【〖", "["),
         **dict.fromkeys("】〗", "]"),
-        **dict.fromkeys("・•·‧∙●■◆", "/"),
+        **dict.fromkeys("・•·‧∙●■◆‣◦▪", "/"),
     }
 )
 #: A dash that does not join two words could start a line like ``- どの鍵``.

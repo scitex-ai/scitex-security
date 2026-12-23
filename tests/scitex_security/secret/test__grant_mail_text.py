@@ -109,6 +109,8 @@ def test_the_page_is_the_only_link_in_the_mail(language):
         ("【承認】はい・どの鍵", "[承認]はい/どの鍵"),
         ("http:・・evil/x", "(link removed)"),
         ("はい - どの鍵 -x — y", "はい / どの鍵 /x / y"),
+        ("a ‐ b ‑ c ‒ d – e — f ― g − h", "a / b / c / d / e / f / g / h"),
+        ("コーヒー ‣ ◦ ▪ x", "コーヒー / / / x"),
         ("scitex-agent-builder のデータ", "scitex-agent-builder のデータ"),
         (":・-evil/x", "(link removed)"),
         ("例え.jp と 日本語.com", "例え[.]jp と 日本語[.]com"),
