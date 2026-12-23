@@ -340,12 +340,15 @@ def test_the_mailed_question_is_short_and_japanese_by_default(stored):
     assert (str(q["From"]), str(q["To"]), str(q["Subject"]), q.get_content()) == (
         USER,
         OPERATOR,
-        "[SciTeX keeper] 承認? tmp-token → agent-a (30分)",
-        "貸し出し: agent-a（dummy-host）が秘密「tmp-token」を 30分 "
-        "受け取りたいと依頼しています。\n"
-        "エージェントの言葉: 「rotate the dummy record」\n"
-        "承認するなら、認証アプリの 6 桁だけを返信してください。"
-        "拒否は NO（返信しなければ 1時間 後に失効）\n"
+        "[SciTeX keeper] 鍵の承認：agent-aへ30分（tmp-token）",
+        "貸し出し: 次の鍵を貸してよいですか？\n\n"
+        "・だれに: agent-a（dummy-host）\n"
+        "・どの鍵: tmp-token\n"
+        "・いつまで: 承認から 30分\n"
+        "・依頼した AI の説明: 「rotate the dummy record」\n\n"
+        "【承認】認証アプリの keeper 用の 6 桁だけを返信\n"
+        "【拒否】NO と返信（心当たりがないときも）\n\n"
+        "1時間以内に返信がなければ、貸しません。\n"
         "（照合コード: 399S-QJ9E — 入力不要）\n",
     )
 
@@ -355,17 +358,17 @@ def test_the_mailed_question_is_short_and_japanese_by_default(stored):
     "use, releasable",
     [("", True), ("HTTPS to https://a.example only: GET /x", False)],
 )
-def test_the_question_has_at_most_six_lines(language, use, releasable):
+def test_the_question_is_short(language, use, releasable):
     # Arrange
     from dataclasses import replace
 
     ask = replace(ASK, use=use, releasable=releasable)
     # Act
     title, body = compose(ask, language)
-    lines = body.splitlines()
+    lines = [line for line in body.splitlines() if line]
     # Assert
     assert (
-        len(lines) <= 6,
+        len(lines) <= {"ja": 10, "en": 6}[language],
         "agent-a" in title and "tmp-token" in title,
         lines[-1].endswith(("入力不要）", "no need to type it)")),
         "399S-QJ9E" in lines[-1],

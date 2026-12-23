@@ -144,11 +144,11 @@ def test_the_japanese_question_asks_for_the_authenticator_code(mail):
     # Assert
     assert (
         str(q["Subject"]),
-        "貸し出し: agent-a（dummy-host）が秘密「tmp-token」を 30分 " in q.get_content(),
-        "認証アプリの 6 桁だけを返信してください" in q.get_content(),
+        "・だれに: agent-a（dummy-host）\n・どの鍵: tmp-token\n" in q.get_content(),
+        "認証アプリの keeper 用の 6 桁だけを返信" in q.get_content(),
         "（照合コード: ABCD-EFGH — 入力不要）" in q.get_content(),
     ) == (
-        "[SciTeX][agent-a] NEEDS-YOU: 承認? tmp-token → agent-a (30分)",
+        "[SciTeX][agent-a] NEEDS-YOU: 鍵の承認：agent-aへ30分（tmp-token）",
         True,
         True,
         True,

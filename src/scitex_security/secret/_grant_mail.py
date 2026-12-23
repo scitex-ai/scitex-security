@@ -244,7 +244,9 @@ class MailChannel:
         message_id = f"<keeper.{_secrets.token_urlsafe(24)}@{domain}>"
         message["Message-ID"] = message_id
         message["Auto-Submitted"] = "auto-generated"
-        message.set_content(body)
+        # Never raw 8-bit: Python picks it for short non-ASCII lines, and not
+        # every server on the way has to accept it.
+        message.set_content(body, cte="7bit" if body.isascii() else "base64")
         try:
             with self._smtp() as client:
                 refused = client.send_message(message)

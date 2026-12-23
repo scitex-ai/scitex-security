@@ -166,16 +166,28 @@ forged. So:
 - The question is short (the operator reads it on a phone), for example:
 
   ```text
-  Subject: [SciTeX keeper] 承認? tmp-token → agent-a (30分)
+  Subject: [SciTeX keeper] 鍵の承認：agent-aへ30分（tmp-token）
 
-  貸し出し: agent-a（dummy-host）が秘密「tmp-token」を 30分 受け取りたいと依頼しています。
-  エージェントの言葉: 「rotate the dummy record」
-  承認するなら、認証アプリの 6 桁だけを返信してください。拒否は NO（返信しなければ 1時間 後に失効）
+  貸し出し: 次の鍵を貸してよいですか？
+
+  ・だれに: agent-a（dummy-host）
+  ・どの鍵: tmp-token
+  ・いつまで: 承認から 30分
+  ・依頼した AI の説明: 「rotate the dummy record」
+
+  【承認】認証アプリの keeper 用の 6 桁だけを返信
+  【拒否】NO と返信（心当たりがないときも）
+
+  1時間以内に返信がなければ、貸しません。
   （照合コード: 399S-QJ9E — 入力不要）
   ```
 
   A use policy adds one line (`許される使い方: ...`); use-only requests start
   with `使用のみ:` and say the value is not handed over.
+- The reason is the only text the requester writes. The mail shows it on one
+  line, at most 80 characters, without links or hidden characters, after the
+  facts the keeper knows itself. Write one short sentence in the operator's
+  language: what you will do, and to what.
 - `Authentication-Results` is ignored unless `authserv_id` names the receiving
   server and `trust_authentication_results: true` states that this server
   writes the header itself and strips forged ones. Then any "fail" rejects.

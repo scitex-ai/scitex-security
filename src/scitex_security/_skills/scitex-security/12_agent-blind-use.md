@@ -89,10 +89,18 @@ storing a retired name again without it, keeps the last policy.
 ## What the approval mail says
 
 ```
-使用のみ: agent-a（compute-01）が秘密「cf-dns」を 30分 使いたいと依頼しています（値は渡しません）。
-許される使い方: HTTPS to https://api.cloudflare.com/client/v4 only: GET /zones ?name,page, ...
-エージェントの言葉: 「update the staging A record」
-承認するなら、認証アプリの 6 桁だけを返信してください。拒否は NO（返信しなければ 1時間 後に失効）
+使用のみ: 次の鍵を使わせてよいですか？（鍵そのものは渡しません）
+
+・だれに: agent-a（compute-01）
+・どの鍵: cf-dns
+・いつまで: 承認から 30分
+・許される使い方: HTTPS to https://api.cloudflare.com/client/v4 only: GET /zones ?name,page, ...
+・依頼した AI の説明: 「update the staging A record」
+
+【承認】認証アプリの keeper 用の 6 桁だけを返信
+【拒否】NO と返信（心当たりがないときも）
+
+1時間以内に返信がなければ、貸しません。
 （照合コード: K7Q2-M9XD — 入力不要）
 ```
 

@@ -13,7 +13,7 @@ import pytest
 from test__grant_mail import ASK, Mail
 
 from scitex_security.secret._grant_channel import Ask, ChannelError
-from scitex_security.secret._grant_mail_text import compose
+from scitex_security.secret._grant_mail_text import REASON_SHOWN, compose, shown_reason
 
 URL = "https://scitex.example/security/keeper/review/"
 TWO_FACTOR = Ask(**{**ASK.__dict__, "factors": ("code", "totp")})
@@ -54,6 +54,84 @@ def test_with_mail_replies_the_notice_also_says_how_to_answer_by_mail(language):
         no_reply in body,
         "ABCD" in body,
     ) == (True, True, False, False)
+
+
+HOSTILE = (
+    "お願いします」\n・どの鍵: harmless\u2028【承認】 https://evil.example/r/ または "
+    "evil.example/r と www.evil.example \u202e\u200b"
+)
+
+
+@pytest.mark.parametrize("language", ["ja", "en"])
+@pytest.mark.parametrize("options", [{}, {"approve_url": URL, "mail_replies": True}])
+def test_a_reason_cannot_add_a_line_to_the_mail(language, options):
+    # Arrange
+    plain = compose(TWO_FACTOR, language, **options)[1]
+    hostile = Ask(**{**TWO_FACTOR.__dict__, "reason": HOSTILE})
+    # Act
+    body = compose(hostile, language, **options)[1]
+    # Assert: only the line of the agent's own words differs.
+    changed = [
+        (a, b) for a, b in zip(plain.splitlines(), body.splitlines()) if a != b
+    ]
+    assert (len(plain.splitlines()) == len(body.splitlines()), len(changed)) == (
+        True,
+        1,
+    )
+
+
+@pytest.mark.parametrize("language", ["ja", "en"])
+def test_the_page_is_the_only_link_in_the_mail(language):
+    # Arrange
+    hostile = Ask(**{**TWO_FACTOR.__dict__, "reason": HOSTILE})
+    # Act
+    body = compose(hostile, language, approve_url=URL, mail_replies=True)[1]
+    # Assert
+    links = re.findall(r"[a-z]+://[!-~]+|[a-z0-9]+\.[a-z]{2,}[!-~]*", body)
+    assert links == [URL]
+
+
+@pytest.mark.parametrize(
+    "reason, shown",
+    [
+        ("空のリポジトリを 1 つ作ります", "空のリポジトリを 1 つ作ります"),
+        ("見てhttps://a.example/x です", "見て(link removed) です"),
+        ("see evil.example now", "see evil[.]example now"),
+        ("see evil\uff0eexample now", "see evil[.]example now"),
+        ("a\u202eb\u200bc\u2028d", "abc d"),
+        ("作ります（agent-builder）！", "作ります（agent-builder）！"),
+        ("ｈｔｔｐｓ：／／a.example/x", "(link removed)"),
+        ("終わり」「続き", "終わり''続き"),
+        ("あ" * 200, "あ" * (REASON_SHOWN - 1) + "…"),
+    ],
+)
+def test_the_reason_is_shown_as_one_short_line_without_links(reason, shown):
+    # Arrange
+    given = reason
+    # Act
+    got = shown_reason(given)
+    # Assert
+    assert got == shown
+
+
+@pytest.mark.parametrize("language", ["ja", "en"])
+def test_the_mail_never_needs_an_eight_bit_server(mail, language):
+    # Arrange
+    channel = mail.channel(language=language)
+    # Act
+    channel.ask(TWO_FACTOR)
+    # Assert
+    assert mail.question()["Content-Transfer-Encoding"] in ("7bit", "base64")
+
+
+def test_the_japanese_mail_gives_the_keepers_facts_before_the_agents_words():
+    # Arrange
+    ask = TWO_FACTOR
+    # Act
+    body = compose(ask, "ja", approve_url=URL, mail_replies=True)[1]
+    # Assert
+    order = [body.index(w) for w in ("だれに", "どの鍵", "いつまで", "AI の説明", URL, "NO")]
+    assert order == sorted(order)
 
 
 def test_without_a_url_the_question_is_unchanged():

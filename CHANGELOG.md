@@ -7,6 +7,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The Japanese approval mail gives one fact per line (who, which key, how
+  long, the agent's reason), then how to approve and refuse. Its subject
+  starts with the agent and the duration. What a reply means is unchanged.
+
+### Security
+
+- The approval mail shows the requester's reason on one line of at most 80
+  characters, without links, hidden or direction-changing characters, so it
+  cannot imitate a line or a link of the keeper's own.
+
 ## [0.11.0] - 2026-12-23
 
 ### Added
