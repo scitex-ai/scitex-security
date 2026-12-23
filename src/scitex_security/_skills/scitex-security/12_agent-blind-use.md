@@ -101,13 +101,10 @@ storing a retired name again without it, keeps the last policy.
     HTTPS to https://api.cloudflare.com/client/v4 only: GET /zones ?name,page, ...
 - 依頼した AI の説明
     「update the staging A record」
-
-【承認】認証アプリの keeper 用の 6 桁だけを返信
-【拒否】NO と返信（心当たりがないときも）
-
-1時間以内に返信がなければ、貸しません。
-（照合コード: K7Q2-M9XD — 入力不要）
 ```
+
+Then how to approve and refuse, as in
+[11_secret-grant-keeper.md](11_secret-grant-keeper.md).
 
 With `release: grant` the first line starts `貸し出し:` (English: `RELEASE:`)
 and says the agent receives the value. The "allowed use" line comes from the
