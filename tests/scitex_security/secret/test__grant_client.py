@@ -65,11 +65,11 @@ class ReviewKeeper:
             with peer:
                 _answer(self.engine, _Recording(peer, self.seen), self.roles)
 
-    def send(self, message) -> dict:
+    def send(self, message, *flags) -> dict:
         line = message if isinstance(message, bytes) else json.dumps(message).encode()
         done = subprocess.run(
             [sys.executable, "-m", "scitex_security", "secret", "relay-review",
-             "--socket", str(self.path)],
+             "--socket", str(self.path), *flags],
             input=line + b"\n",
             capture_output=True,
             env=self.env,
@@ -134,6 +134,62 @@ def test_relay_review_passes_only_review_operations(console, op):
     # Assert
     assert (answer["ok"], "not available through the review relay" in answer["error"],
             keeper.seen) == (False, True, [])
+
+
+def test_a_pending_only_login_learns_the_ids_and_nothing_else(console):
+    # Arrange
+    keeper, engine, _ = console
+    grant = engine.request("tmp-token", REASON, "2m", CALLER)
+    # Act
+    answer = keeper.send(
+        {"v": 2, "op": "review.pending", "agent": "notifier"}, "--pending-only"
+    )
+    # Assert
+    assert answer == {"ok": True, "grants": [{"id": grant.id}]}
+
+
+def test_a_pending_only_login_gets_an_empty_list_when_nothing_waits(console):
+    # Arrange
+    keeper, _, _ = console
+    # Act
+    answer = keeper.send({"v": 2, "op": "review.pending"}, "--pending-only")
+    # Assert
+    assert answer == {"ok": True, "grants": []}
+
+
+@pytest.mark.parametrize("op", ["review.approve", "review.deny", "read", ""])
+def test_a_pending_only_login_can_neither_approve_nor_refuse(console, op):
+    # Arrange
+    keeper, engine, clock = console
+    grant = engine.request("tmp-token", REASON, "2m", CALLER)
+    # Act
+    answer = keeper.send(
+        {"v": 2, "op": op, "agent": "notifier", "grant_id": grant.id,
+         "totp": app_code(clock)},
+        "--pending-only",
+    )
+    # Assert
+    assert (answer["ok"], keeper.seen, engine.status(CALLER)[0].state) == (
+        False,
+        [],
+        "pending",
+    )
+
+
+def test_a_pending_only_login_does_not_see_the_keepers_error_text(two_factor):
+    # Arrange: the keeper does not know this login as a review account.
+    env, engine, _, _ = two_factor
+    keeper = ReviewKeeper(env, engine, relay_role=True)
+    try:
+        # Act
+        answer = keeper.send({"v": 2, "op": "review.pending"}, "--pending-only")
+    finally:
+        keeper.close()
+    # Assert
+    assert answer == {
+        "ok": False,
+        "error": "the keeper did not list the pending requests",
+    }
 
 
 def test_relay_review_drops_every_field_it_does_not_know(console):

@@ -194,7 +194,12 @@ def relay_cmd(socket_path, client, agent) -> None:
 
 @click.command("relay-review")
 @click.option("--socket", "socket_path", default=None, help="The keeper's socket.")
-def relay_review_cmd(socket_path) -> None:
+@click.option(
+    "--pending-only",
+    is_flag=True,
+    help="Pass only the list of pending requests, and of it only the ids.",
+)
+def relay_review_cmd(socket_path, pending_only) -> None:
     """Carry one operator-console request to the keeper (forced command).
 
     For the console on another host (scitex.ai). The review login's key
@@ -205,7 +210,11 @@ def relay_review_cmd(socket_path) -> None:
     and the login is listed in secret_grants.review_users. Only listing
     pending requests, approving one with the operator's authenticator code
     and refusing one pass; the approval itself needs that code, so the key
-    alone approves nothing.
+    alone approves nothing. It can refuse, which needs no code.
+
+    A program that only has to notice that a request waits (a notifier) gets
+    its own key with --pending-only in the forced command: it receives the
+    ids of the pending requests and can do nothing else.
 
     \b
     Example:
@@ -217,7 +226,7 @@ def relay_review_cmd(socket_path) -> None:
         path = socket_path or GrantSettings.load().socket
         if path is None:
             raise SecretError("no socket: pass --socket PATH", code=2)
-        relay_review(path, sys.stdin.buffer, sys.stdout.buffer)
+        relay_review(path, sys.stdin.buffer, sys.stdout.buffer, pending_only)
     except (SecretError, ConfigError, OSError) as exc:
         message = exc.message if isinstance(exc, SecretError) else str(exc)
         sys.stdout.write(json.dumps({"ok": False, "error": message}) + "\n")

@@ -52,6 +52,10 @@ Reach the Keeper either way (not both):
   such as `["ssh", "-T", "scitex-keeper-review"]`, whose key on the Keeper
   forces `scitex-security secret relay-review --socket S`.
 
+A notifier needs less: give it its own key that forces `relay-review
+--pending-only --socket S`. It gets the ids of pending requests, no names or
+reasons, and can neither approve nor refuse.
+
 With `channel_options.approve_url` set, the mail is a notice with that link
 and no code; the mailbox is not read for answers (`mail_replies: false`
 unless set). `serve-grants` refuses notice mode without `review_users`.
