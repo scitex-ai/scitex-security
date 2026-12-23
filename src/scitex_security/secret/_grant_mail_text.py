@@ -22,6 +22,7 @@ Two kinds of question:
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from ._grant_channel import Ask
 from ._grant_model import format_ttl, show_code
@@ -50,29 +51,102 @@ TEXT = {
         "If the page does not open, reply with just the 6 digits from your "
         "authenticator app, or NO to refuse. Unanswered, it lapses after {window}.",
     },
+    # A label, then its value on a line of its own: read on a phone. The keeper's
+    # own facts come first, the agent's words after them, marked as such.
     "ja": {
-        "title": "承認? {name} → {agent} ({ttl})",
-        "question": "貸し出し: {agent}（{host}）が秘密「{name}」を {ttl} "
-        "受け取りたいと依頼しています。",
-        "question_use": "使用のみ: {agent}（{host}）が秘密「{name}」を {ttl} "
-        "使いたいと依頼しています（値は渡しません）。",
-        "question_both": "貸し出し: {agent}（{host}）が秘密「{name}」を {ttl} "
-        "受け取りたいと依頼しています（キーパー経由の使用も可）。",
-        "use": "許される使い方: {use}",
-        "reason": "エージェントの言葉: 「{reason}」",
-        "approve_totp": "承認するなら、認証アプリの 6 桁だけを返信してください。"
-        "拒否は NO（返信しなければ {window} 後に失効）",
-        "approve": "承認するなら「OK {code}」と返信してください。"
-        "拒否は NO（返信しなければ {window} 後に失効）",
+        # No spaces: header folding doubles one between Latin and Japanese.
+        "title": "鍵の承認：{agent}へ{ttl}（{name}）",
+        "question": "貸し出し: 次の鍵を貸してよいですか？\n\n"
+        "- だれに\n    {agent} ({host})\n"
+        "- どの鍵\n    {name}\n"
+        "- いつまで\n    承認から {ttl}",
+        "question_use": "使用のみ: 次の鍵を使わせてよいですか？"
+        "（鍵そのものは渡しません）\n\n"
+        "- だれに\n    {agent} ({host})\n"
+        "- どの鍵\n    {name}\n"
+        "- いつまで\n    承認から {ttl}",
+        "question_both": "貸し出し: 次の鍵を貸してよいですか？"
+        "（キーパー経由の使用も可）\n\n"
+        "- だれに\n    {agent} ({host})\n"
+        "- どの鍵\n    {name}\n"
+        "- いつまで\n    承認から {ttl}",
+        "use": "- 許される使い方\n    {use}",
+        "reason": "- 依頼した AI の説明\n    「{reason}」",
+        "approve_totp": "\n【承認】認証アプリの keeper 用の 6 桁だけを返信\n"
+        "【拒否】NO と返信（心当たりがないときも）\n\n"
+        "{window}以内に返信がなければ、貸しません。",
+        "approve": "\n【承認】「OK {code}」と返信\n"
+        "【拒否】NO と返信（心当たりがないときも）\n\n"
+        "{window}以内に返信がなければ、貸しません。",
         "code": "（照合コード: {code} — 入力不要）",
-        "approve_web": "承認・拒否は SciTeX のページで（ログインして）: {url}\n"
-        "このメールへの返信は不要です。{window} 後に失効します。",
-        "approve_web_or_mail": "承認・拒否は SciTeX のページで（ログインして）: "
-        "{url}\n"
-        "ページが開かないときは、認証アプリの 6 桁だけを返信しても承認できます。"
-        "拒否は NO（返信しなければ {window} 後に失効）",
+        "approve_web": "\n【承認・拒否】このページで（要ログイン）\n"
+        "{url}\n\n"
+        "心当たりがなければ、ページで拒否してください。"
+        "このメールへの返信は不要です。\n"
+        "{window}以内に承認がなければ、貸しません。",
+        "approve_web_or_mail": "\n【承認・拒否】このページで（要ログイン）\n"
+        "{url}\n\n"
+        "【ページが開かないとき】このメールに返信\n"
+        "- 承認\n    認証アプリの keeper 用の 6 桁だけ\n"
+        "- 拒否\n    NO（心当たりがないときも）\n\n"
+        "{window}以内に承認がなければ、貸しません。",
     },
 }
+
+
+#: The mail shows this much of the agent's reason; the grant keeps all of it.
+REASON_SHOWN = 80
+_LINK = re.compile(r"[!-~]*://[!-~]*")
+#: ``host.name`` without a scheme: mail apps turn it into a link by themselves.
+#: Letters of any script count; ``0.10.3`` and ``1.5`` stay as they are.
+_DOTTED = re.compile(r"(?<=\w)\.(?=[^\W\d]{2})")
+#: Full-width marks of ordinary Japanese text; everything else full-width
+#: is folded first, so that a full-width URL is seen as one.
+_KEPT_WIDE = "（）！？，～"
+#: Blank but wide, and not in category C or a space: they push text to the
+#: start of the next line on a phone.
+_BLANK = "\u115f\u1160\u2800\u3164\uffa0"
+_MARKS_PER_LETTER = 2
+#: Signs the keeper's own lines are built with never come from a requester.
+_OWN_SIGNS = str.maketrans(
+    {
+        **dict.fromkeys("「」『』\"", "'"),
+        **dict.fromkeys("【〖", "["),
+        **dict.fromkeys("】〗", "]"),
+        **dict.fromkeys("・•·‧∙●■◆‣◦▪", "/"),
+    }
+)
+#: A dash that does not join two words could start a line like ``- どの鍵``.
+_LOOSE_DASH = re.compile(r"(?<!\w)[-‐-―−ー]+|[-‐-―−]+(?!\w)")
+
+
+def _no_host(text: str) -> str:
+    return _DOTTED.sub("[.]", text)
+
+
+def shown_reason(reason: str, link: str = "(link removed)") -> str:
+    """The agent's reason as the mail shows it: one short line, no links.
+
+    It is the only sentence in the mail that the requester writes. It must
+    not look like a line of the keeper's own, bring a second link, or change
+    the direction or visibility of what follows."""
+    folded = "".join(
+        c if c in _KEPT_WIDE else unicodedata.normalize("NFKC", c) for c in str(reason)
+    )
+    kept, marks = [], 0
+    for c in folded:
+        category = unicodedata.category(c)
+        if c.isspace():
+            c = " "
+        elif category.startswith("C") or c in _BLANK:
+            continue
+        marks = marks + 1 if category in ("Mn", "Me") else 0
+        if marks <= _MARKS_PER_LETTER:
+            kept.append(c)
+    # The signs first: "・・" must not become the "//" of a link afterwards.
+    text = _LOOSE_DASH.sub("/", "".join(kept).translate(_OWN_SIGNS))
+    text = " ".join(_no_host(_LINK.sub(link, text)).split())
+    return text if len(text) <= REASON_SHOWN else text[: REASON_SHOWN - 1] + "…"
 
 
 def _question_key(ask: Ask, fields: dict) -> str:
@@ -84,9 +158,9 @@ def _question_key(ask: Ask, fields: dict) -> str:
 def compose(
     ask: Ask, language: str, approve_url: str = "", mail_replies: bool = False
 ) -> "tuple[str, str]":
-    """(title, body) of the question: at most five short lines, read on a
-    phone. Who asks, which secret and for how long (and whether the value
-    is released), the agent's reason marked as its words, how to answer.
+    """(title, body) of the question, short and read on a phone. Who asks,
+    which secret and for how long (and whether the value is released), the
+    agent's reason marked as its words (``shown_reason``), how to answer.
     The request code is only a last line for older replies: a threaded
     reply does not need it (``_grant_factor``).
 
@@ -104,10 +178,12 @@ def compose(
 
     fields = {
         "name": ask.name[:-4] if ask.name.endswith(".gpg") else ask.name,
-        "agent": ask.agent,
+        "agent": _no_host(ask.agent),  # a label the requester chose
         "ttl": span(ask.ttl_s),
         "code": show_code(ask.code),
-        "reason": ask.reason,
+        "reason": shown_reason(
+            ask.reason, "（リンク省略）" if language == "ja" else "(link removed)"
+        ),
         "host": ask.host,
         "window": span(ask.answer_within_s),
         "use": getattr(ask, "use", ""),
