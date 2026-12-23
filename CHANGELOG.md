@@ -9,8 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- The Japanese approval mail gives one fact per line (who, which key, how
-  long, the agent's reason), then how to approve and refuse. Its subject
+- The Japanese approval mail gives who, which key, how long and the agent's
+  reason as a label with its value on the next line, then how to approve and
+  refuse. Its subject
   starts with the agent and the duration. What a reply means is unchanged.
 
 ### Security

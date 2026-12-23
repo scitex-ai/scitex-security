@@ -91,11 +91,16 @@ storing a retired name again without it, keeps the last policy.
 ```
 使用のみ: 次の鍵を使わせてよいですか？（鍵そのものは渡しません）
 
-・だれに: agent-a（compute-01）
-・どの鍵: cf-dns
-・いつまで: 承認から 30分
-・許される使い方: HTTPS to https://api.cloudflare.com/client/v4 only: GET /zones ?name,page, ...
-・依頼した AI の説明: 「update the staging A record」
+- だれに
+    agent-a (compute-01)
+- どの鍵
+    cf-dns
+- いつまで
+    承認から 30分
+- 許される使い方
+    HTTPS to https://api.cloudflare.com/client/v4 only: GET /zones ?name,page, ...
+- 依頼した AI の説明
+    「update the staging A record」
 
 【承認】認証アプリの keeper 用の 6 桁だけを返信
 【拒否】NO と返信（心当たりがないときも）

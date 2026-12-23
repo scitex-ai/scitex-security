@@ -144,7 +144,8 @@ def test_the_japanese_question_asks_for_the_authenticator_code(mail):
     # Assert
     assert (
         str(q["Subject"]),
-        "・だれに: agent-a（dummy-host）\n・どの鍵: tmp-token\n" in q.get_content(),
+        "- だれに\n    agent-a (dummy-host)\n- どの鍵\n    tmp-token\n"
+        in q.get_content(),
         "認証アプリの keeper 用の 6 桁だけを返信" in q.get_content(),
         "（照合コード: ABCD-EFGH — 入力不要）" in q.get_content(),
     ) == (

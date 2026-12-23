@@ -51,27 +51,27 @@ TEXT = {
         "If the page does not open, reply with just the 6 digits from your "
         "authenticator app, or NO to refuse. Unanswered, it lapses after {window}.",
     },
-    # One fact per line: read on a phone, between other things. The keeper's
+    # A label, then its value on a line of its own: read on a phone. The keeper's
     # own facts come first, the agent's words after them, marked as such.
     "ja": {
         # No spaces: header folding doubles one between Latin and Japanese.
         "title": "鍵の承認：{agent}へ{ttl}（{name}）",
         "question": "貸し出し: 次の鍵を貸してよいですか？\n\n"
-        "・だれに: {agent}（{host}）\n"
-        "・どの鍵: {name}\n"
-        "・いつまで: 承認から {ttl}",
+        "- だれに\n    {agent} ({host})\n"
+        "- どの鍵\n    {name}\n"
+        "- いつまで\n    承認から {ttl}",
         "question_use": "使用のみ: 次の鍵を使わせてよいですか？"
         "（鍵そのものは渡しません）\n\n"
-        "・だれに: {agent}（{host}）\n"
-        "・どの鍵: {name}\n"
-        "・いつまで: 承認から {ttl}",
+        "- だれに\n    {agent} ({host})\n"
+        "- どの鍵\n    {name}\n"
+        "- いつまで\n    承認から {ttl}",
         "question_both": "貸し出し: 次の鍵を貸してよいですか？"
         "（キーパー経由の使用も可）\n\n"
-        "・だれに: {agent}（{host}）\n"
-        "・どの鍵: {name}\n"
-        "・いつまで: 承認から {ttl}",
-        "use": "・許される使い方: {use}",
-        "reason": "・依頼した AI の説明: 「{reason}」",
+        "- だれに\n    {agent} ({host})\n"
+        "- どの鍵\n    {name}\n"
+        "- いつまで\n    承認から {ttl}",
+        "use": "- 許される使い方\n    {use}",
+        "reason": "- 依頼した AI の説明\n    「{reason}」",
         "approve_totp": "\n【承認】認証アプリの keeper 用の 6 桁だけを返信\n"
         "【拒否】NO と返信（心当たりがないときも）\n\n"
         "{window}以内に返信がなければ、貸しません。",
@@ -87,8 +87,8 @@ TEXT = {
         "approve_web_or_mail": "\n【承認・拒否】このページで（要ログイン）\n"
         "{url}\n\n"
         "【ページが開かないとき】このメールに返信\n"
-        "・承認: 認証アプリの keeper 用の 6 桁だけ\n"
-        "・拒否: NO（心当たりがないときも）\n\n"
+        "- 承認\n    認証アプリの keeper 用の 6 桁だけ\n"
+        "- 拒否\n    NO（心当たりがないときも）\n\n"
         "{window}以内に承認がなければ、貸しません。",
     },
 }
@@ -116,6 +116,8 @@ _OWN_SIGNS = str.maketrans(
         **dict.fromkeys("・•·‧∙●■◆", "/"),
     }
 )
+#: A dash that does not join two words could start a line like ``- どの鍵``.
+_LOOSE_DASH = re.compile(r"(?<!\w)[-‐-―−ー]+|[-‐-―−]+(?!\w)")
 
 
 def _no_host(text: str) -> str:
@@ -142,7 +144,7 @@ def shown_reason(reason: str, link: str = "(link removed)") -> str:
         if marks <= _MARKS_PER_LETTER:
             kept.append(c)
     # The signs first: "・・" must not become the "//" of a link afterwards.
-    text = "".join(kept).translate(_OWN_SIGNS)
+    text = _LOOSE_DASH.sub("/", "".join(kept).translate(_OWN_SIGNS))
     text = " ".join(_no_host(_LINK.sub(link, text)).split())
     return text if len(text) <= REASON_SHOWN else text[: REASON_SHOWN - 1] + "…"
 

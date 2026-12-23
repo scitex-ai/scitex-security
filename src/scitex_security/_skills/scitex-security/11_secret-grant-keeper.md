@@ -170,10 +170,14 @@ forged. So:
 
   貸し出し: 次の鍵を貸してよいですか？
 
-  ・だれに: agent-a（dummy-host）
-  ・どの鍵: tmp-token
-  ・いつまで: 承認から 30分
-  ・依頼した AI の説明: 「rotate the dummy record」
+  - だれに
+      agent-a (dummy-host)
+  - どの鍵
+      tmp-token
+  - いつまで
+      承認から 30分
+  - 依頼した AI の説明
+      「rotate the dummy record」
 
   【承認】認証アプリの keeper 用の 6 桁だけを返信
   【拒否】NO と返信（心当たりがないときも）
@@ -188,8 +192,8 @@ forged. So:
   keeper knows from the connection.
 - The reason is the only sentence the requester writes. The mail shows it on
   one line, at most 80 characters, without links, hidden characters or the
-  signs of the keeper's own lines (`【】`, `・`), after the other facts. Write one short sentence in the operator's
-  language: what you will do, and to what.
+  signs of the keeper's own lines (`【】`, `・`, `- `), after the other facts. Write
+  one short sentence in the operator's language: what you will do, and to what.
 - `Authentication-Results` is ignored unless `authserv_id` names the receiving
   server and `trust_authentication_results: true` states that this server
   writes the header itself and strips forged ones. Then any "fail" rejects.
