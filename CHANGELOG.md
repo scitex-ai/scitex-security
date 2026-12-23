@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-23
+
 ### Changed
 
 - The Japanese approval mail gives who, which key, how long and the agent's
