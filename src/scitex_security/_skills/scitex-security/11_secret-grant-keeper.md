@@ -184,9 +184,11 @@ forged. So:
 
   A use policy adds one line (`許される使い方: ...`); use-only requests start
   with `使用のみ:` and say the value is not handed over.
-- The reason is the only text the requester writes. The mail shows it on one
-  line, at most 80 characters, without links or hidden characters, after the
-  facts the keeper knows itself. Write one short sentence in the operator's
+- `だれに` is a label the requester chose; the host behind it is what the
+  keeper knows from the connection.
+- The reason is the only sentence the requester writes. The mail shows it on
+  one line, at most 80 characters, without links, hidden characters or the
+  signs of the keeper's own lines (`【】`, `・`), after the other facts. Write one short sentence in the operator's
   language: what you will do, and to what.
 - `Authentication-Results` is ignored unless `authserv_id` names the receiving
   server and `trust_authentication_results: true` states that this server

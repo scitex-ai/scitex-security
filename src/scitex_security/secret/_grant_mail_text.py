@@ -97,29 +97,53 @@ TEXT = {
 #: The mail shows this much of the agent's reason; the grant keeps all of it.
 REASON_SHOWN = 80
 _LINK = re.compile(r"[!-~]*://[!-~]*")
+#: ``host.name`` without a scheme: mail apps turn it into a link by themselves.
+#: Letters of any script count; ``0.10.3`` and ``1.5`` stay as they are.
+_DOTTED = re.compile(r"(?<=\w)\.(?=[^\W\d]{2})")
 #: Full-width marks of ordinary Japanese text; everything else full-width
 #: is folded first, so that a full-width URL is seen as one.
 _KEPT_WIDE = "（）！？，～"
-#: ``host.name`` without a scheme: mail apps turn it into a link by themselves.
-_DOTTED = re.compile(r"(?<=[A-Za-z0-9])\.(?=[A-Za-z]{2})")
+#: Blank but wide, and not in category C or a space: they push text to the
+#: start of the next line on a phone.
+_BLANK = "\u115f\u1160\u2800\u3164\uffa0"
+_MARKS_PER_LETTER = 2
+#: Signs the keeper's own lines are built with never come from a requester.
+_OWN_SIGNS = str.maketrans(
+    {
+        **dict.fromkeys("「」『』\"", "'"),
+        **dict.fromkeys("【〖", "["),
+        **dict.fromkeys("】〗", "]"),
+        **dict.fromkeys("・•·‧∙●■◆", "/"),
+    }
+)
+
+
+def _no_host(text: str) -> str:
+    return _DOTTED.sub("[.]", text)
 
 
 def shown_reason(reason: str, link: str = "(link removed)") -> str:
     """The agent's reason as the mail shows it: one short line, no links.
 
-    It is the only text in the mail that the requester writes. It must not
-    look like a line of the keeper's own, bring a second link, or change the
-    direction or visibility of what follows (Unicode category C)."""
-    text = "".join(
+    It is the only sentence in the mail that the requester writes. It must
+    not look like a line of the keeper's own, bring a second link, or change
+    the direction or visibility of what follows."""
+    folded = "".join(
         c if c in _KEPT_WIDE else unicodedata.normalize("NFKC", c) for c in str(reason)
     )
-    text = "".join(
-        " " if c.isspace() else c
-        for c in text
-        if c.isspace() or not unicodedata.category(c).startswith("C")
-    )
-    text = _DOTTED.sub("[.]", _LINK.sub(link, text))
-    text = " ".join(text.translate({ord(c): "'" for c in "「」『』\""}).split())
+    kept, marks = [], 0
+    for c in folded:
+        category = unicodedata.category(c)
+        if c.isspace():
+            c = " "
+        elif category.startswith("C") or c in _BLANK:
+            continue
+        marks = marks + 1 if category in ("Mn", "Me") else 0
+        if marks <= _MARKS_PER_LETTER:
+            kept.append(c)
+    # The signs first: "・・" must not become the "//" of a link afterwards.
+    text = "".join(kept).translate(_OWN_SIGNS)
+    text = " ".join(_no_host(_LINK.sub(link, text)).split())
     return text if len(text) <= REASON_SHOWN else text[: REASON_SHOWN - 1] + "…"
 
 
@@ -152,7 +176,7 @@ def compose(
 
     fields = {
         "name": ask.name[:-4] if ask.name.endswith(".gpg") else ask.name,
-        "agent": ask.agent,
+        "agent": _no_host(ask.agent),  # a label the requester chose
         "ttl": span(ask.ttl_s),
         "code": show_code(ask.code),
         "reason": shown_reason(

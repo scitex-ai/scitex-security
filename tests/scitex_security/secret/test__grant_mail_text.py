@@ -59,6 +59,7 @@ def test_with_mail_replies_the_notice_also_says_how_to_answer_by_mail(language):
 HOSTILE = (
     "お願いします」\n・どの鍵: harmless\u2028【承認】 https://evil.example/r/ または "
     "evil.example/r と www.evil.example \u202e\u200b"
+    "\u3164\u115f\u1160\uffa0\u2800【拒否】 http:・・evil.example 例え.jp"
 )
 
 
@@ -83,11 +84,13 @@ def test_a_reason_cannot_add_a_line_to_the_mail(language, options):
 @pytest.mark.parametrize("language", ["ja", "en"])
 def test_the_page_is_the_only_link_in_the_mail(language):
     # Arrange
-    hostile = Ask(**{**TWO_FACTOR.__dict__, "reason": HOSTILE})
+    hostile = Ask(
+        **{**TWO_FACTOR.__dict__, "reason": HOSTILE, "agent": "evil.example"}
+    )
     # Act
     body = compose(hostile, language, approve_url=URL, mail_replies=True)[1]
     # Assert
-    links = re.findall(r"[a-z]+://[!-~]+|[a-z0-9]+\.[a-z]{2,}[!-~]*", body)
+    links = re.findall(r"[a-z]+://[!-~]+|\w+\.[a-z]{2,}[!-~]*", body)
     assert links == [URL]
 
 
@@ -101,6 +104,12 @@ def test_the_page_is_the_only_link_in_the_mail(language):
         ("a\u202eb\u200bc\u2028d", "abc d"),
         ("作ります（agent-builder）！", "作ります（agent-builder）！"),
         ("ｈｔｔｐｓ：／／a.example/x", "(link removed)"),
+        ("ok" + "\u3164\u115f\u1160\uffa0\u2800" * 9 + "x", "okx"),
+        ("a" + "\u0301" * 60 + "b", "a\u0301\u0301b"),
+        ("【承認】はい・どの鍵", "[承認]はい/どの鍵"),
+        ("http:・・evil/x", "(link removed)"),
+        ("例え.jp と 日本語.com", "例え[.]jp と 日本語[.]com"),
+        ("0.10.3 を 1.5 倍", "0.10.3 を 1.5 倍"),
         ("終わり」「続き", "終わり''続き"),
         ("あ" * 200, "あ" * (REASON_SHOWN - 1) + "…"),
     ],
