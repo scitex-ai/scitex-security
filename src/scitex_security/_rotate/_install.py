@@ -12,6 +12,7 @@ configured reason and never contacted.
 
 from __future__ import annotations
 
+import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -29,34 +30,66 @@ DELTA=__DELTA__
 T=__TRUST__; VERIFIER=__VERIFIER__; PW=__PW__; OVR=__OVR__
 H=$(hostname)
 fail() { echo "$H FAIL $*"; exit 1; }
+sha() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+signer() { "$GPGV" --keyring "$T/issuer.gpg" --status-fd 1 "$1/manifest.json.sig" "$1/manifest.json" 2>/dev/null | awk '$2=="VALIDSIG"{print $NF}'; }
+# Put the manifest and signature of directory $1 in place: stage both, then rename both.
+put() {
+  sudo -n install -o root -g "$G" -m 644 "$1/manifest.json.sig" "$T/manifest.json.sig.new" && \
+  sudo -n install -o root -g "$G" -m 644 "$1/manifest.json" "$T/manifest.json.new" && \
+  sudo -n mv "$T/manifest.json.new" "$T/manifest.json" && \
+  sudo -n mv "$T/manifest.json.sig.new" "$T/manifest.json.sig"
+}
+# Return to the pair kept in $B, report whether it is really back, and stop.
+undo() {
+  put "$B"
+  if [ "$(sha "$T/manifest.json")" = "$(sha "$B/manifest.json")" ] && [ "$(sha "$T/manifest.json.sig")" = "$(sha "$B/manifest.json.sig")" ]; then
+    sudo -n rm -f "$T/manifest.json.new" "$T/manifest.json.sig.new"
+    echo "$H ROLLED BACK ($*)"
+  else
+    echo "$H FAIL rollback incomplete ($*); the previous pair is in $B"
+  fi
+  exit 1
+}
 sudo -n true 2>/dev/null || fail "no passwordless sudo"
 [ "$(sha256sum "$D/manifest.json" | cut -d' ' -f1)" = "$EXP_M" ] || fail "manifest sha"
 [ "$(sha256sum "$D/manifest.json.sig" | cut -d' ' -f1)" = "$EXP_S" ] || fail "sig sha"
-cur=$(sha256sum "$T/manifest.json" | cut -d' ' -f1)
-if [ "$cur" = "$EXP_M" ]; then echo "$H already installed"; else
+cur=$(sha "$T/manifest.json"); cursig=$(sha "$T/manifest.json.sig")
+if [ "$cur" = "$EXP_M" ] && [ "$cursig" = "$EXP_S" ]; then echo "$H already installed"; else
   GPGV=$(/usr/bin/python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["gpgv"])' "$T/config.json")
-  vs=$("$GPGV" --keyring "$T/issuer.gpg" --status-fd 1 "$D/manifest.json.sig" "$D/manifest.json" 2>/dev/null | awk '$2=="VALIDSIG"{print $NF}')
-  [ "$vs" = "$FPR" ] || fail "gpgv VALIDSIG primary=$vs"
-  /usr/bin/python3 -I -c "$DELTA" "$T/manifest.json" "$D/manifest.json" "$MODE" "$NEW" || fail "manifest delta is not the expected single change ($MODE) vs installed"
-  OLDGEN=$(/usr/bin/python3 -I -c 'import json,re,sys;g=str(json.load(open(sys.argv[1])).get("generation") or "unknown");print(re.sub(r"[^A-Za-z0-9._-]","_",g))' "$T/manifest.json")
-  B="$T/history/$OLDGEN"
-  [ -e "$B" ] && B="$B-$(date -u +%Y%m%dT%H%M%SZ)"
-  G=$(id -gn root)
-  sudo -n install -d -m 755 "$T/history" && sudo -n install -d -m 755 "$B" && sudo -n cp -p "$T/manifest.json" "$T/manifest.json.sig" "$B/" || fail "backup"
-  sudo -n install -o root -g "$G" -m 644 "$D/manifest.json.sig" "$T/manifest.json.sig.new" && \
-  sudo -n install -o root -g "$G" -m 644 "$D/manifest.json" "$T/manifest.json.new" && \
-  sudo -n mv "$T/manifest.json.new" "$T/manifest.json" && \
-  sudo -n mv "$T/manifest.json.sig.new" "$T/manifest.json.sig" || fail "install"
+  G=$(id -gn root); B=""
+  vs=$(signer "$D"); [ "$vs" = "$FPR" ] || fail "gpgv VALIDSIG primary=$vs"
+  # Same manifest with another signature: an interrupted run; only the pair is completed.
+  if [ "$cur" != "$EXP_M" ]; then
+    /usr/bin/python3 -I -c "$DELTA" "$T/manifest.json" "$D/manifest.json" "$MODE" "$NEW" || fail "manifest delta is not the expected single change ($MODE) vs installed"
+    if [ "$MODE" = new ]; then
+      [ ! -e "$OVR/$NEW" ] || fail "a host override named $NEW exists; nothing changed"
+      [ ! -e "$PW/$NEW" ] || [ "$(sha "$PW/$NEW")" = "$(sha "$D/$NEW")" ] || fail "the payload dir holds a different $NEW; nothing changed"
+    fi
+  fi
+  # The pair to return to: the installed one, or the signed pair it was before an interrupted run.
+  if [ "$(signer "$T")" != "$FPR" ]; then
+    for d in "$T"/history/*/; do
+      d=${d%/}; dm=$(sha "$d/manifest.json"); ds=$(sha "$d/manifest.json.sig")
+      if [ -n "$dm" ] && [ "$dm" != "$EXP_M" ] && { [ "$dm" = "$cur" ] || [ "$ds" = "$cursig" ]; } && [ "$(signer "$d")" = "$FPR" ]; then B="$d"; break; fi
+    done
+  fi
+  if [ -z "$B" ]; then
+    OLDGEN=$(/usr/bin/python3 -I -c 'import json,re,sys;g=str(json.load(open(sys.argv[1])).get("generation") or "unknown");print(re.sub(r"[^A-Za-z0-9._-]","_",g))' "$T/manifest.json")
+    B="$T/history/$OLDGEN"
+    [ -e "$B" ] && B="$B-$(date -u +%Y%m%dT%H%M%SZ)"
+    sudo -n install -d -m 755 "$T/history" && sudo -n install -d -m 755 "$B" && sudo -n cp -p "$T/manifest.json" "$T/manifest.json.sig" "$B/" || fail "backup"
+  fi
+  put "$D" || undo "install"
   echo "$H installed (backup $B)"
 fi
 __TIDY__
 if [ "$MODE" = remove ]; then r1=0; else /usr/bin/python3 -I "$VERIFIER" "$NEW" "$D/$NEW" >/dev/null 2>&1; r1=$?; fi
 /usr/bin/python3 -I "$VERIFIER" "$REF" "$PW/$REF" >/dev/null 2>&1; r2=$?
-if [ $r2 -ne 0 ] && [ -n "${B:-}" ]; then
-  sudo -n cp -p "$B/manifest.json" "$B/manifest.json.sig" "$T/" && echo "$H ROLLED BACK (reference payload $REF rc=$r2)"
-  exit 1
+if [ $r1 -ne 0 ] || [ $r2 -ne 0 ]; then
+  why="new payload rc=$r1, reference payload $REF rc=$r2"
+  [ -n "${B:-}" ] && undo "$why"
+  fail "does not verify: $why"
 fi
-[ $r1 -eq 0 ] || fail "new payload does not verify (rc=$r1)"
 # Ciphertext reaches the payload dir through the dotfiles PR; placing it here would block that pull.
 [ -e "$OVR/$OLD" ] && echo "$H WARN host override present for $OLD (rotation will not apply until removed)"
 # Searchability: the user-side root links to the root-owned trust dir (read-only for users).
@@ -111,8 +144,10 @@ def shell_path(path: str) -> str:
 
 
 #: Delta rule each host enforces before replacing its installed manifest.
-#: Mirrors :func:`._logic.manifest_delta_is_plus_one` ("add") and
-#: :func:`scitex_security.credentials.manifest_delta_is_replace` ("replace").
+#: Mirrors :func:`._logic.manifest_delta_is_plus_one` ("add") and, in
+#: :mod:`scitex_security.credentials`, :func:`manifest_delta_is_replace`
+#: ("replace"), :func:`manifest_delta_is_new` ("new") and
+#: :func:`manifest_without` ("remove").
 DELTA_CHECK = r"""
 import json, sys
 a = json.load(open(sys.argv[1])); b = json.load(open(sys.argv[2]))
@@ -175,8 +210,13 @@ def render_installer(
     changes and the generation is bumped; ``reference`` is another approved
     payload that must still verify, else the host rolls back.
     ``mode="new"`` (credentials add): exactly one entry that was not there
-    before, never ``shell_config``, and the generation is bumped; the new
-    payload must verify from the bundle and ``reference`` must still verify.
+    before, never ``shell_config``, and the generation is bumped. A host
+    that already holds a different file or an override of that name refuses.
+
+    In every mode the new payload must verify from the bundle and
+    ``reference`` must still verify; otherwise, or when a file cannot be
+    moved into place, the host returns to its previous manifest and
+    signature. Running the same bundle again completes an interrupted run.
     """
     if mode not in MODES:
         raise Abort(f"unknown install mode {mode!r}")
@@ -194,25 +234,25 @@ def render_installer(
         "__PW__": shell_path(cfg.payload_dir),
         "__OVR__": shell_path(cfg.override_dir),
     }
-    out = INSTALLER.replace("__TIDY__", TIDY)
-    for key, value in subs.items():
-        out = out.replace(key, value)
-    return out
+    return _fill(INSTALLER.replace("__TIDY__", TIDY), subs)
+
+
+def _fill(template: str, subs: Dict[str, str]) -> str:
+    """Replace every placeholder in one pass, so a value is never searched for placeholders."""
+    return re.sub("|".join(map(re.escape, subs)), lambda m: subs[m.group()], template)
 
 
 def render_tidy(cfg: RotateSettings, reference: str, dry_run: bool = True) -> str:
     """Per-host history tidy script (``credentials tidy-history``)."""
-    out = TIDY_SCRIPT.replace("__TIDY__", TIDY)
-    for key, value in {
+    subs = {
         "__TRUST__": shell_path(cfg.trust_dir),
         "__VERIFIER__": shell_path(cfg.verifier),
         "__PW__": shell_path(cfg.payload_dir),
         "__REF__": shlex.quote(reference),
         "__PY__": shell_path(cfg.python),
         "__DRY__": "1" if dry_run else "0",
-    }.items():
-        out = out.replace(key, value)
-    return out
+    }
+    return _fill(TIDY_SCRIPT.replace("__TIDY__", TIDY), subs)
 
 
 def tidy_all(
@@ -291,9 +331,17 @@ def _install_one(
 def install_all(
     cfg: RotateSettings, work: Path, bundle_name: str, files: Sequence[str]
 ) -> Dict[str, str]:
-    """Install on every configured host; returns ``{host: PASS | FAIL | SKIPPED (reason)}``."""
+    """Install on every configured host, the controller first.
+
+    Returns ``{host: PASS | FAIL | SKIPPED (reason) | NOT-TRIED (reason)}``.
+    When the controller fails, no other host is contacted: a host must not
+    get a manifest the controller does not have.
+    """
     results: Dict[str, str] = {}
-    for host in cfg.hosts:
+    for host in sorted(cfg.hosts, key=lambda h: h != cfg.controller):
+        if results.get(cfg.controller) == "FAIL":
+            results[host] = "NOT-TRIED (the controller failed)"
+            continue
         try:
             probe = _exec(cfg, host, readiness_probe(cfg))
             out = probe.stdout.decode(errors="replace")

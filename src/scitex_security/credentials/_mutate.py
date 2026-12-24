@@ -26,9 +26,10 @@ from typing import Callable, Optional, Sequence
 
 from .._rotate import _crypto as crypto
 from .._rotate._common import Abort, say, sha256
-from .._rotate._install import install_all, render_installer
+from .._rotate._install import install_all
 from .._rotate._settings import RotateSettings
-from ._approve import CONFIRM_WORD, approve_ciphertext, log_decision
+from ._approve import approve_ciphertext
+from ._release import confirm_install, log_decision, sign_and_install
 
 
 def _stamp(now: Optional[_dt.datetime]) -> str:
@@ -123,7 +124,8 @@ def remove_payloads(
         raise Abort("name at least one payload")
     if cfg.reference_payload in names:
         raise Abort("the reference payload cannot be removed")
-    installed = crypto.installed_manifest(cfg)
+    base = crypto.installed_manifest_bytes(cfg)
+    installed = json.loads(base)
     stamp = _stamp(now)
     generation = (
         f"{stamp}-remove-{len(names)}"  # full UTC second: same-day removals differ
@@ -151,44 +153,20 @@ def remove_payloads(
         log_decision(cfg.decision_log, dict(record, decision="dry-run"))
         say("DRY-RUN complete: nothing signed or installed")
         return 0
-    if yes:
-        how = "--yes"
-    else:
-        answer = (confirm or input)(
-            f"Type '{CONFIRM_WORD}' to sign and install fleet-wide: "
-        )
-        if answer.strip() != CONFIRM_WORD:
-            log_decision(cfg.decision_log, dict(record, decision="declined"))
-            raise Abort("not confirmed; nothing signed or installed")
-        how = "typed"
-    log_decision(cfg.decision_log, dict(record, decision="install", confirmed_by=how))
-    work = crypto.expand(cfg.runtime_dir) / f"remove-{stamp}"
-    work.mkdir(mode=0o700, parents=True)
-    sig = sign(cfg, work, manifest)
-    say("manifest.json.sig sha256:", sha256(sig))
-    joined = ",".join(names)
-    (work / "install_on_host.sh").write_text(
-        render_installer(
-            cfg,
-            joined,
-            joined,
-            sha256(manifest),
-            sha256(sig),
-            mode="remove",
-            reference=cfg.reference_payload,
-        )
+    confirm_install(
+        cfg, record, "sign and install fleet-wide", yes=yes, confirm=confirm
     )
-    os.chmod(work / "install_on_host.sh", 0o600)
-    results = install(
+    if sign_and_install(
         cfg,
-        work,
-        work.name,
-        ["manifest.json", "manifest.json.sig", "install_on_host.sh"],
-    )
-    for host, result in results.items():
-        say(f"{host}: {result}")
-    log_decision(cfg.decision_log, dict(record, decision="installed", results=results))
-    if any(r == "FAIL" for r in results.values()):
+        record,
+        f"remove-{stamp}",
+        mode="remove",
+        name=",".join(names),
+        base=base,
+        manifest=manifest,
+        sign=sign,
+        install=install,
+    ):
         return 1
     say(
         "Next: delete the ciphertext files and loader lines for these names in a dotfiles PR."

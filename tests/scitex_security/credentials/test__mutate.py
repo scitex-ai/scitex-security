@@ -8,7 +8,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import RecordingInstall, dummy_sign, encrypt
+from conftest import RecordingInstall, dummy_sign, encrypt, install_manifest
 
 from scitex_security._rotate._common import Abort
 from scitex_security._rotate._install import DELTA_CHECK
@@ -166,7 +166,7 @@ def test_second_same_day_removal_gets_a_new_generation(fleet, keys, manifest_doc
     )
     doc = json.loads((first.calls[0]["work"] / "manifest.json").read_text())
     doc["payloads"][NAME] = manifest_doc["payloads"][NAME]
-    (fleet["trust"] / "manifest.json").write_text(json.dumps(doc))
+    install_manifest(fleet["trust"], keys, json.dumps(doc).encode())
     second = RecordingInstall()
     # Act
     rc = _remove(
@@ -230,6 +230,20 @@ def test_put_never_writes_the_value(fleet, keys):
         if p.is_file() and b"brand-new-value-8812" in p.read_bytes()
     ]
     assert leaked == []
+
+
+def test_put_refuses_a_base_manifest_with_a_wrong_signature(fleet, keys):
+    # Arrange
+    path = fleet["trust"] / "manifest.json"
+    path.write_bytes(path.read_bytes() + b"\n")
+    call = lambda: put_value(  # noqa: E731
+        fleet["cfg"], NAME, "v", yes=True, encrypt=_fake_encrypt(keys)
+    )
+    # Act
+    expected = Abort
+    # Assert
+    with pytest.raises(expected, match="not signed"):
+        call()
 
 
 def test_put_refuses_an_entry_that_is_not_approvable(fleet, keys):

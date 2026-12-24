@@ -6,6 +6,7 @@ import hashlib
 import inspect
 import json
 import subprocess
+from dataclasses import replace
 
 import pytest
 from conftest import RecordingInstall, dummy_sign, encrypt
@@ -71,6 +72,7 @@ def test_add_entry_bumps_the_generation(manifest_doc):
         (NAME, "d" * 64, "shell_config", "g2"),
         (NAME, "d" * 64, "", "g2"),
         (NAME, "D" * 64, "secret_value", "g2"),
+        ("Owner@example.org.gpg", "d" * 64, "secret_value", "g2"),
         (NAME, "d" * 64, "secret_value", "2026-11-27-old"),
         (NAME, "d" * 64, "secret_value", ""),
     ],
@@ -82,6 +84,7 @@ def test_add_entry_bumps_the_generation(manifest_doc):
         "shell-config",
         "no-kind",
         "bad-sha",
+        "same-name-in-another-case",
         "same-generation",
         "no-generation",
     ],
@@ -356,6 +359,26 @@ def test_add_refuses_an_unapprovable_kind(fleet, keys, tmp_path):
     call = lambda: _run_add(fleet, keys, tmp_path, kind=kind)  # noqa: E731
     # Assert
     with pytest.raises(Abort, match="kind"):
+        call()
+
+
+def test_add_refuses_a_kind_that_could_not_be_changed_later(fleet, keys, tmp_path):
+    # Arrange
+    fleet["cfg"] = replace(fleet["cfg"], approvable_kinds=["email_value"])
+    # Act
+    call = lambda: _run_add(fleet, keys, tmp_path)  # noqa: E731
+    # Assert
+    with pytest.raises(Abort, match="approvable_kinds"):
+        call()
+
+
+def test_add_refuses_a_shell_payload_name(fleet):
+    # Arrange
+    name = "bash-config-ffffffffffffffffffffffff.gpg"
+    # Act
+    call = lambda: add_ciphertext(fleet["cfg"], name, "unused", "f" * 64)  # noqa: E731
+    # Assert
+    with pytest.raises(Abort, match="shell payload name"):
         call()
 
 

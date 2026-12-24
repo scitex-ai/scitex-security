@@ -78,6 +78,14 @@ def encrypt(keys, who: str, value: bytes = b"dummy-mailbox-value\n") -> bytes:
     )
 
 
+def install_manifest(trust: Path, keys, manifest: bytes) -> None:
+    """Put ``manifest`` and its signature by the throwaway issuer into ``trust``."""
+    (trust / "manifest.json").write_bytes(manifest)
+    (trust / "manifest.json.sig").write_bytes(
+        gpg(keys["base"] / "issuer", "--detach-sign", data=manifest)
+    )
+
+
 @pytest.fixture
 def manifest_doc():
     return {
@@ -118,7 +126,7 @@ def fleet(tmp_path, keys, manifest_doc):
     manifest_doc["payloads"]["ref@example.org.gpg"]["ciphertext_sha256"] = (
         hashlib.sha256(reference).hexdigest()
     )
-    (trust / "manifest.json").write_text(json.dumps(manifest_doc))
+    install_manifest(trust, keys, json.dumps(manifest_doc).encode())
     (trust / "issuer.gpg").write_bytes((keys["base"] / "issuer.gpg").read_bytes())
     cfg = settings_from_mapping(
         {

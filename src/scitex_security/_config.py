@@ -143,6 +143,24 @@ def find_config_path(
     return user if user.is_file() else None
 
 
+def is_project_config(
+    path: Optional[Path],
+    explicit: "str | os.PathLike[str] | None" = None,
+    *,
+    environ: Optional[Mapping[str, str]] = None,
+) -> bool:
+    """Whether ``path`` (from :func:`find_config_path`) came from the current checkout.
+
+    ``False`` when it was named explicitly, by ``--config`` or by
+    ``$SCITEX_SECURITY_CONFIG``, or when it is the user's own file (a home
+    directory may itself be a repository).
+    """
+    env = os.environ if environ is None else environ
+    if path is None or explicit or env.get(ENV_CONFIG):
+        return False
+    return path.resolve() != _user_config(env).resolve()
+
+
 def load_config(
     explicit: "str | os.PathLike[str] | None" = None,
     *,

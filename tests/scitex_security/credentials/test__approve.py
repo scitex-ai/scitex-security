@@ -444,9 +444,8 @@ def _oldgen_snippet() -> str:
 
 def _host_installs(fleet, work) -> None:
     """What a PASSing host leaves behind: the bundle's manifest becomes the installed one."""
-    (fleet["trust"] / "manifest.json").write_bytes(
-        (work / "manifest.json").read_bytes()
-    )
+    for name in ("manifest.json", "manifest.json.sig"):
+        (fleet["trust"] / name).write_bytes((work / name).read_bytes())
 
 
 @pytest.fixture

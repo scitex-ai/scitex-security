@@ -40,6 +40,9 @@ _HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _VAR_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
 _REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
+#: Entry kinds ``add`` may create and ``approve``, ``put`` and ``remove`` may change.
+DEFAULT_KINDS = ("email_value", "secret_value")
+
 
 @dataclass(frozen=True)
 class GitHubRouting:
@@ -81,12 +84,13 @@ class RotateSettings:
     recipient_fingerprints_glob: str = "src/.gnupg.d/*/fingerprint"
     override_dir: str = "~/.local/share/scitex-credentials/overrides"
     runtime_dir: str = "~/.scitex/security/runtime"
-    #: ``credentials approve``: manifest entry kinds whose hash may be replaced in place.
-    approvable_kinds: List[str] = field(default_factory=lambda: ["email_value"])
-    #: ``credentials approve``: an approved payload every host holds; its recipient
+    #: Manifest entry kinds that ``credentials add`` may create and
+    #: ``approve``, ``put`` and ``remove`` may change (one list for all four).
+    approvable_kinds: List[str] = field(default_factory=lambda: list(DEFAULT_KINDS))
+    #: ``credentials`` changes: an approved payload every host holds; its recipient
     #: set is the fleet's, and each host must still verify it after the install.
     reference_payload: Optional[str] = None
-    #: ``credentials approve``: append-only decision log (names and hashes only).
+    #: ``credentials`` changes: append-only decision log (names and hashes only).
     decision_log: str = "~/.scitex/security/runtime/credential-decisions.jsonl"
 
     def to_dict(self) -> Dict[str, Any]:
@@ -169,7 +173,7 @@ def settings_from_mapping(section: Mapping[str, Any]) -> RotateSettings:
             "rotate_credential.expected_recipient_count must be a positive integer"
         )
     kinds = _str_list(
-        section.get("approvable_kinds", ["email_value"]), "approvable_kinds"
+        section.get("approvable_kinds", list(DEFAULT_KINDS)), "approvable_kinds"
     )
     if "shell_config" in kinds:
         raise Abort(

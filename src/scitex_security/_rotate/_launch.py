@@ -22,7 +22,12 @@ from typing import Callable, Optional
 
 import scitex_logging as _logging
 
-from .._config import config_section, load_config
+from .._config import (
+    config_section,
+    find_config_path,
+    is_project_config,
+    load_config,
+)
 from ._common import (
     EVENT_ABORT,
     EVENT_CONFIRM,
@@ -30,6 +35,7 @@ from ._common import (
     EVENT_SAY,
     Abort,
 )
+from ._crypto import read_confirmation
 from ._settings import RotateSettings, settings_from_mapping
 
 _log = _logging.getLogger(__name__)
@@ -38,6 +44,16 @@ _out = _logging.getPlainConsole(__name__)
 #: Worker bootstrap script, run as ``<python> -I _entry.py <request-json>``.
 ENTRY_SCRIPT = Path(__file__).resolve().parent / "_entry.py"
 
+#: Keys that decide whose signature counts and which programs make and check it.
+TRUST_KEYS = (
+    "trust_dir",
+    "issuer_fingerprint",
+    "signing_home",
+    "verifier",
+    "gpgv",
+    "python",
+)
+
 
 class RotationConfigError(Exception):
     """The ``rotate_credential`` config section is missing or invalid."""
@@ -45,26 +61,35 @@ class RotationConfigError(Exception):
 
 def load_rotate_settings(
     config_path: "str | os.PathLike[str] | None" = None,
+    *,
+    signing: bool = False,
 ) -> RotateSettings:
     """Validated ``rotate_credential`` settings from the scitex-security config chain.
+
+    ``signing=True`` is for every command that changes the trust directory:
+    the trust settings must then come from the operator's own file, not from
+    the project configuration of the checkout the command is run in.
 
     Raises
     ------
     RotationConfigError
-        If a required key is missing or a value is malformed.
+        If a required key is missing, a value is malformed, or (``signing``)
+        a project configuration sets a trust key.
     """
     section = config_section(load_config(config_path), "rotate_credential")
+    if signing:
+        path = find_config_path(config_path)
+        keys = [k for k in TRUST_KEYS if k in section]
+        if keys and is_project_config(path, config_path):
+            raise RotationConfigError(
+                f"{path} is the project configuration of the current directory; it may "
+                f"not set {', '.join(keys)} for a command that signs or installs. Run "
+                "it from another directory, or name the file with --config"
+            )
     try:
         return settings_from_mapping(section)
     except Abort as exc:
         raise RotationConfigError(str(exc)) from None
-
-
-def _default_confirm(prompt: str) -> str:
-    import click
-
-    # audit-cli: interactive-ok -- the operator-required typed `install` confirmation
-    return click.prompt(prompt, default="", show_default=False)
 
 
 def rotate_credential(
@@ -75,7 +100,7 @@ def rotate_credential(
     kind: Optional[str] = None,
     config_path: "str | os.PathLike[str] | None" = None,
     settings: Optional[RotateSettings] = None,
-    confirm: Callable[[str], str] = _default_confirm,
+    confirm: Callable[[str], str] = read_confirmation,
 ) -> int:
     """Rotate VARS inside the signed encrypted PAYLOAD (operator-run, interactive).
 
@@ -99,7 +124,8 @@ def rotate_credential(
     settings : RotateSettings, optional
         Pre-validated settings (skips the config chain).
     confirm : callable
-        Asks the operator for the typed ``install`` confirmation.
+        Asks the operator for the typed ``install`` (default: on the terminal,
+        never from stdin).
 
     Returns
     -------
@@ -110,7 +136,7 @@ def rotate_credential(
     -------
     $ scitex-security rotate-credential bash-config-<hex>.gpg GH_TOKEN --dry-run
     """
-    cfg = settings or load_rotate_settings(config_path)
+    cfg = settings or load_rotate_settings(config_path, signing=True)
     request = {
         "settings": cfg.to_dict(),
         "payload": payload,
@@ -141,8 +167,12 @@ def rotate_credential(
             proc.stdin.write(b"go\n")
             proc.stdin.flush()
         elif kind_ == EVENT_CONFIRM:
-            answer = confirm(str(event.get("prompt", ""))).replace("\n", " ")
-            proc.stdin.write(answer.encode() + b"\n")
+            try:
+                answer = confirm(str(event.get("prompt", "")) + ": ")
+            except Abort as exc:
+                _log.error("%s", exc)
+                answer = ""  # not the word: the worker aborts by itself
+            proc.stdin.write(answer.replace("\n", " ").encode() + b"\n")
             proc.stdin.flush()
         else:
             _log.error("rotate-credential: unknown worker event %r; stopping", kind_)

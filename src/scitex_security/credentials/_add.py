@@ -13,18 +13,21 @@ deliberately narrower than ``approve``:
 * its recipient key ids must equal the reference payload's (the fleet set);
 * it must decrypt on this host to one non-empty line (plaintext discarded);
 * the name must be a plain ``*.gpg`` file name that is not yet in the
-  installed manifest; the kind is never ``shell_config`` (shell payloads
-  come in through ``rotate``);
+  installed manifest (upper and lower case count as the same) and is not
+  shaped like a shell payload; the kind is one of ``approvable_kinds``, so
+  the entry can be approved again and removed later, and never
+  ``shell_config`` (shell payloads come in through ``rotate``);
 * the candidate differs from the installed manifest by exactly that one new
   entry plus a new ``generation`` -- the same rule every host re-checks
   (installer mode ``new``) before replacing its installed manifest;
 * the issuer's signing key must be usable here, so it runs on the
   controller only.
 
-There is no ``--yes``: signing and installing always needs the typed word
-``install``. ``--dry-run`` checks and builds the manifest and signs nothing.
-Every decision is appended to the 0600 decision log with names and hashes
-only. Each host rolls back if the reference payload stops verifying.
+There is no ``--yes``: signing and installing always needs the word
+``install``, typed on the terminal; without a terminal the command refuses.
+``--dry-run`` checks and builds the manifest and signs nothing. Every
+decision is appended to the 0600 decision log with names and hashes only.
+Each host rolls back if the new or the reference payload does not verify.
 """
 
 from __future__ import annotations
@@ -38,11 +41,12 @@ from typing import Callable, Mapping, Optional
 
 from .._rotate import _crypto as crypto
 from .._rotate._common import Abort, say, sha256
-from .._rotate._install import install_all, render_installer
+from .._rotate._install import install_all
 from .._rotate._settings import RotateSettings
-from ._approve import CONFIRM_WORD, check_ciphertext, log_decision
+from ._approve import check_ciphertext
+from ._release import confirm_install, log_decision, sign_and_install
 
-#: Kind given to a new entry unless the operator names another approvable kind.
+#: Kind given to a new entry unless the operator names another of ``approvable_kinds``.
 DEFAULT_KIND = "secret_value"
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._+-]*\.gpg")
 
@@ -63,6 +67,8 @@ def manifest_add_entry(
         raise Abort("installed manifest has no payloads")
     if name in payloads:
         raise Abort(f"{name}: already in the installed manifest (use approve)")
+    if name.lower() in {k.lower() for k in payloads}:
+        raise Abort(f"{name}: the installed manifest has this name in another case")
     if not generation or generation == doc.get("generation"):
         raise Abort("the generation must change")
     payloads[name] = {"ciphertext_sha256": cipher_sha256, "kind": kind}
@@ -114,18 +120,23 @@ def add_ciphertext(
         raise Abort("rotate_credential.reference_payload is required for add")
     if name == cfg.reference_payload:
         raise Abort("the reference payload is already approved")
-    if kind not in set(cfg.approvable_kinds) | {DEFAULT_KIND}:
+    if cfg.payload_re.fullmatch(name):
+        raise Abort(f"{name}: is a shell payload name (shell payloads use rotate)")
+    if kind not in cfg.approvable_kinds:
         raise Abort(
-            f"kind {kind!r} is not approvable "
-            f"(allowed: {sorted(set(cfg.approvable_kinds) | {DEFAULT_KIND})})"
+            f"kind {kind!r} is not in rotate_credential.approvable_kinds "
+            f"{sorted(cfg.approvable_kinds)}; approve and remove would refuse the "
+            "entry later, so configure the kind first"
         )
     cipher = Path(ciphertext_path).read_bytes()
     reference = (crypto.expand(cfg.payload_dir) / cfg.reference_payload).read_bytes()
     home = gnupghome or os.environ.get("GNUPGHOME", str(Path.home() / ".gnupg"))
     check_ciphertext(name, cipher, expected_sha256, reference, home)
-    installed = crypto.installed_manifest(cfg)
+    base = crypto.installed_manifest_bytes(cfg)
+    installed = json.loads(base)
     stamp = (now or _dt.datetime.now(_dt.timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
-    generation = f"{stamp[:8]}-{name.split('@')[0].split('.')[0]}-add"
+    # Full UTC second, as in approve: two adds on one day must differ.
+    generation = f"{stamp}-{name.split('@')[0].split('.')[0]}-add"
     manifest = manifest_add_entry(installed, name, sha256(cipher), kind, generation)
     if not manifest_delta_is_new(installed, json.loads(manifest), name):
         raise Abort("candidate manifest is not a single new entry")
@@ -159,40 +170,19 @@ def add_ciphertext(
         raise Abort(
             "the issuer signing key is not usable here; run add on the controller"
         )
-    answer = (confirm or input)(
-        f"Type '{CONFIRM_WORD}' to add {name} and install fleet-wide: "
-    )
-    if answer.strip() != CONFIRM_WORD:
-        log_decision(cfg.decision_log, dict(record, decision="declined"))
-        raise Abort("not confirmed; nothing signed or installed")
-    log_decision(
-        cfg.decision_log, dict(record, decision="install", confirmed_by="typed")
-    )
-    work = crypto.expand(cfg.runtime_dir) / f"add-{name.split('@')[0]}-{stamp}"
-    work.mkdir(mode=0o700, parents=True)
-    (work / name).write_bytes(cipher)
-    os.chmod(work / name, 0o600)
-    sig = sign(cfg, work, manifest)
-    say("manifest.json.sig sha256:", sha256(sig))
-    (work / "install_on_host.sh").write_text(
-        render_installer(
-            cfg,
-            name,
-            name,
-            sha256(manifest),
-            sha256(sig),
-            mode="new",
-            reference=cfg.reference_payload,
-        )
-    )
-    os.chmod(work / "install_on_host.sh", 0o600)
-    files = ["manifest.json", "manifest.json.sig", name, "install_on_host.sh"]
-    results = install(cfg, work, work.name, files)
-    for host, result in results.items():
-        say(f"{host}: {result}")
-    log_decision(cfg.decision_log, dict(record, decision="installed", results=results))
-    if any(r == "FAIL" for r in results.values()):
-        say("Some hosts failed. Bundle kept in", work)
+    confirm_install(cfg, record, f"add {name} and install fleet-wide", confirm=confirm)
+    if sign_and_install(
+        cfg,
+        record,
+        f"add-{name.split('@')[0]}-{stamp}",
+        mode="new",
+        name=name,
+        base=base,
+        manifest=manifest,
+        cipher=cipher,
+        sign=sign,
+        install=install,
+    ):
         return 1
     say("Next: commit the added ciphertext to the payload repository in a PR.")
     return 0

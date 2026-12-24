@@ -64,6 +64,24 @@ def read_value(names) -> str:
     return value
 
 
+def read_confirmation(prompt: str) -> str:
+    """Read one typed line from the controlling terminal; stdin is never read.
+
+    Aborts without a usable ``/dev/tty``, so a piped word is not a confirmation.
+    """
+    try:
+        fd = os.open(_TTY, os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        raise Abort(
+            "no controlling terminal; the confirmation is typed on a terminal only"
+        ) from None
+    try:
+        os.write(fd, prompt.encode())
+        return os.read(fd, 1024).decode(errors="replace").strip("\r\n")
+    finally:
+        os.close(fd)
+
+
 def check_github_pat(value: str) -> Tuple[Optional[int], Optional[str]]:
     """``GET /user`` in-process (the header never reaches argv). Returns ``(status, login)``."""
     req = urllib.request.Request(
@@ -178,9 +196,52 @@ def encrypt_same_recipients(
     return cipher
 
 
+def signed_by_issuer(cfg: RotateSettings, manifest: bytes, sig: Path) -> bool:
+    """Whether ``sig`` is one valid signature of ``manifest`` by the pinned issuer."""
+    status = run(
+        [
+            cfg.gpgv,
+            "--keyring",
+            str(expand(cfg.trust_dir) / "issuer.gpg"),
+            "--status-fd",
+            "1",
+            str(sig),
+            "-",
+        ],
+        data=manifest,
+        check=False,
+    )
+    valid = [
+        line.split()[-1]
+        for line in status.stdout.decode(errors="replace").splitlines()
+        if " VALIDSIG " in line
+    ]
+    return valid == [cfg.issuer_fingerprint]
+
+
+def installed_manifest_bytes(cfg: RotateSettings) -> bytes:
+    """The installed manifest, only if the pinned issuer signed exactly these bytes.
+
+    It is the base of every candidate manifest, so nothing is built on one
+    whose signature does not verify.
+    """
+    trust = expand(cfg.trust_dir)
+    try:
+        manifest = (trust / "manifest.json").read_bytes()
+    except OSError as exc:
+        raise Abort(f"no readable manifest in {trust} ({type(exc).__name__})") from None
+    if not signed_by_issuer(cfg, manifest, trust / "manifest.json.sig"):
+        raise Abort(
+            f"the manifest in {trust} is not signed by the pinned issuer; "
+            "if an earlier run was interrupted, finish it with "
+            "'scitex-security credentials install-bundle DIR'"
+        )
+    return manifest
+
+
 def installed_manifest(cfg: RotateSettings) -> dict:
-    """The manifest currently installed in the root-owned trust directory."""
-    return json.loads((Path(cfg.trust_dir) / "manifest.json").read_text())
+    """The verified manifest currently installed in the root-owned trust directory."""
+    return json.loads(installed_manifest_bytes(cfg))
 
 
 def signer_available(cfg: RotateSettings) -> bool:
@@ -226,24 +287,7 @@ def sign(cfg: RotateSettings, work: Path, manifest: bytes) -> bytes:
         what="sign",
     ).stdout
     (work / "manifest.json.sig").write_bytes(sig)
-    status = run(
-        [
-            cfg.gpgv,
-            "--keyring",
-            str(Path(cfg.trust_dir) / "issuer.gpg"),
-            "--status-fd",
-            "1",
-            str(work / "manifest.json.sig"),
-            str(work / "manifest.json"),
-        ],
-        check=False,
-    )
-    valid = [
-        line.split()[-1]
-        for line in status.stdout.decode().splitlines()
-        if " VALIDSIG " in line
-    ]
-    if valid != [cfg.issuer_fingerprint]:
+    if not signed_by_issuer(cfg, manifest, work / "manifest.json.sig"):
         raise Abort("gpgv VALIDSIG check failed")
     say("VALIDSIG primary", cfg.issuer_fingerprint)
     return sig
