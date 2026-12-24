@@ -56,7 +56,7 @@ scitex-security credentials approve owner@example.org.gpg \
 
 Before signing it checks: the pinned hash; the recipients equal the
 reference payload's; a clean decrypt to one line (plaintext discarded);
-the entry's kind is approvable (default `email_value`; never
+the entry's kind is approvable (default `email_value` or `secret_value`; never
 `shell_config`); the candidate differs from the installed manifest only in
 that hash plus a new `generation`. Each host re-checks the same rule,
 backs up its manifest into `history/<previous generation>/`, installs, and
@@ -93,10 +93,11 @@ The checks of `approve`, and in addition:
 
 ## When a host fails
 
-The controller is installed first; if it fails, no other host is tried. A
-failed host goes back to its previous manifest and signature. The command
-exits 1, lists which manifest each host has, keeps the signed bundle and
-prints the command that finishes the work:
+The controller is installed first; unless it passes (also when it is
+skipped), no other host is tried. A failed host goes back to its previous
+manifest and signature. The command exits 1, lists which manifest each
+host has, keeps the signed bundle and prints the command that finishes the
+work:
 
 ```bash
 scitex-security credentials install-bundle <bundle directory> --dry-run   # who misses it
@@ -105,15 +106,28 @@ scitex-security credentials install-bundle <bundle directory>
 
 It sends the same manifest and signature; nothing is signed again. Only a
 host with the manifest the bundle was built on, or with an interrupted
-install of it, is written to, so it can be repeated until it exits 0. When
-several bundles were missed, send them in the order they were made.
-`--yes` is refused for a bundle with a new entry (`add`, `rotate`).
+install of it, gets the bundle. A host that has it already is verified
+again, and goes back to the newest earlier manifest the issuer signed if
+the new or the reference payload does not verify. So it can be repeated
+until it exits 0. When several bundles were missed, send them in the order
+they were made. `--yes` is refused for a bundle with a new entry (`add`,
+`rotate`).
+
+- Hosts only move forward: a host refuses a manifest it has had before,
+  and one with an earlier `generation` time than the installed one. To go
+  back to an earlier value, `approve` it again.
+- The directory must be yours, not writable by others, and hold regular
+  files. It is only read; the hosts get a checked private copy.
+- After a failed `add`, a host without the entry also accepts the
+  `remove` of that entry, so `remove` brings all hosts in line.
+- A manifest signed by an earlier issuer is no base for a change:
+  `install-bundle` cannot help there. The administrator signs the installed
+  manifest again with the pinned issuer first.
 
 ## Configuration
 
 Section `rotate_credential` of the config chain (`--config`,
-`$SCITEX_SECURITY_CONFIG`, `<project>/.scitex/security/config.yaml`,
-`$SCITEX_SECURITY_HOME/config.yaml`): `controller`, `hosts`,
+`$SCITEX_SECURITY_CONFIG`, `$SCITEX_SECURITY_HOME/config.yaml`): `controller`, `hosts`,
 `issuer_fingerprint`, `github.dotfiles_repo` (required), plus
 `reference_payload` (required for add, approve, put, remove,
 install-bundle and tidy-history), `approvable_kinds` (default
@@ -121,8 +135,8 @@ install-bundle and tidy-history), `approvable_kinds` (default
 `decision_log`, `payload_dir`, `trust_dir`, `verifier`. Section
 `credentials_check`: `imap_host`, `imap_port`, `smtp_host`, `smtp_port`.
 
-Commands that sign or install refuse a **project** config that sets
-`issuer_fingerprint`, `trust_dir`, `signing_home`, `verifier`, `gpgv` or
+All these commands refuse a **project** config
+(`<project>/.scitex/security/config.yaml`) that sets `issuer_fingerprint`, `trust_dir`, `signing_home`, `verifier`, `gpgv` or
 `python`: keep them in the user's file, or name the file with `--config`
 or `$SCITEX_SECURITY_CONFIG`.
 
