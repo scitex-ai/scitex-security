@@ -34,6 +34,7 @@ from typing import Callable, Mapping, Optional
 from .._rotate import _crypto as crypto
 from .._rotate._common import Abort, run, say, sha256
 from .._rotate._install import install_all
+from .._rotate._logic import next_stamp
 from .._rotate._settings import RotateSettings
 from ._release import confirm_install, log_decision, sign_and_install
 
@@ -171,9 +172,9 @@ def approve_ciphertext(
     base = crypto.installed_manifest_bytes(cfg)
     installed = json.loads(base)
     stamp = (now or _dt.datetime.now(_dt.timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
-    # Full UTC second, not just the day: a same-day re-approval (e.g. a typo
-    # in the first value) must still produce a new generation.
-    generation = f"{stamp}-{name.split('@')[0].split('.')[0]}-approve"
+    generation = (
+        f"{next_stamp(installed, now)}-{name.split('@')[0].split('.')[0]}-approve"
+    )
     manifest = manifest_replace_hash(
         installed, name, sha256(cipher), generation, tuple(cfg.approvable_kinds)
     )

@@ -27,6 +27,7 @@ from typing import Callable, Optional, Sequence
 from .._rotate import _crypto as crypto
 from .._rotate._common import Abort, say, sha256
 from .._rotate._install import install_all
+from .._rotate._logic import next_stamp
 from .._rotate._settings import RotateSettings
 from ._approve import approve_ciphertext
 from ._release import confirm_install, log_decision, sign_and_install
@@ -127,9 +128,7 @@ def remove_payloads(
     base = crypto.installed_manifest_bytes(cfg)
     installed = json.loads(base)
     stamp = _stamp(now)
-    generation = (
-        f"{stamp}-remove-{len(names)}"  # full UTC second: same-day removals differ
-    )
+    generation = f"{next_stamp(installed, now)}-remove-{len(names)}"
     manifest = manifest_without(
         installed, names, generation, tuple(cfg.approvable_kinds)
     )

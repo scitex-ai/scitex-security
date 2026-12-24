@@ -12,6 +12,7 @@ exactly the named variables", "the manifest grows by exactly one entry"
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import re
 import shlex
@@ -206,12 +207,23 @@ def generation_time(manifest: Mapping) -> str:
     return "".join(match.groups("000000")) if match else ""
 
 
-def is_later_generation(installed: Mapping, candidate: Mapping) -> bool:
-    """Whether ``installed`` is of a later generation than ``candidate``.
+def next_stamp(installed: Mapping, now: "_dt.datetime | None" = None) -> str:
+    """Time stamp (UTC, to the second) of the generation that follows ``installed``.
 
-    Same rule each host's installer applies: it only moves forward.
+    The later of ``now`` and one second after the installed generation, so a
+    new manifest is later than its base whatever this host's clock says.
     """
-    return generation_time(installed) > generation_time(candidate)
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    last = generation_time(installed)
+    if last:
+        try:
+            then = _dt.datetime.strptime(last + "+0000", "%Y%m%d%H%M%S%z")
+            now = max(now, then + _dt.timedelta(seconds=1))
+        except (ValueError, OverflowError):
+            raise Abort(
+                f"the installed generation {installed['generation']!r} is not a valid time"
+            ) from None
+    return now.strftime("%Y%m%dT%H%M%SZ")
 
 
 def payload_tag(name: str, prefix: str) -> str:

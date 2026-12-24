@@ -188,7 +188,7 @@ def test_host_rule_refuses_anything_more(manifest_doc, tmp_path, how):
     # Act
     rc = _host_rule(tmp_path, manifest_doc, candidate)
     # Assert
-    assert rc == 1
+    assert rc == (3 if how == "same-generation" else 1)
 
 
 def test_host_rule_add_mode_is_unchanged_for_rotate(manifest_doc, tmp_path):

@@ -1,4 +1,4 @@
-"""Every host of a rollout is verified; one that does not verify goes back."""
+"""Every host of a rollout is verified; a pair that was there before stays."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 from _helpers import raised
-from _stub_hosts import NAME, OWNER, day
+from _stub_hosts import NAME, OWNER, REF, day
 
 # --- a host that has the bundle already ----------------------------------------
 
@@ -32,39 +32,58 @@ def test_a_host_whose_connection_is_gone_still_verifies(hosts):
     assert hosts.pair("worker") == hosts.base
 
 
-def test_a_host_with_the_bundle_that_does_not_verify_goes_back(hosts):
+@pytest.mark.parametrize("host", ["ctl", "worker"])
+@pytest.mark.parametrize("payload", [NAME, REF])
+def test_a_host_with_the_bundle_that_does_not_verify_stays(hosts, host, payload):
     # Arrange
     hosts.add()
-    hosts.set("worker", "refuse", NAME)
+    before = hosts.pairs()
+    hosts.set(host, "refuse", payload)
     # Act
     rc = hosts.finish()
     # Assert
-    assert (rc, hosts.pair("worker")) == (1, hosts.base)
+    assert (rc, hosts.pairs()) == (1, before)
 
 
-def test_it_goes_back_to_the_newest_earlier_manifest(hosts):
-    # Arrange
-    hosts.approve(now=day(9))
-    wanted = hosts.pair("worker")
-    hosts.approve(now=day(10))
-    hosts.set("worker", "refuse", OWNER)
-    # Act
-    rc = hosts.finish(hosts.bundles()[1])
-    # Assert
-    assert (rc, hosts.pair("worker") == wanted) == (1, True)
-
-
-def test_it_does_not_go_back_to_a_pair_the_issuer_did_not_sign(hosts):
+def test_the_line_of_that_host_says_that_nothing_changed(hosts, capfd):
     # Arrange
     hosts.add()
-    before = hosts.pair("worker")
-    for sig in (hosts.root / "worker/trust/history").glob("*/manifest.json.sig"):
-        sig.write_bytes(b"not a signature")
     hosts.set("worker", "refuse", NAME)
+    capfd.readouterr()
     # Act
-    rc = hosts.finish()
+    hosts.finish()
     # Assert
-    assert (rc, hosts.pair("worker")) == (1, before)
+    assert "does not verify here now; nothing changed" in capfd.readouterr().out
+
+
+@pytest.fixture(params=["ctl", "worker"])
+def removed_then_unreadable(hosts, request):
+    """NAME was added and removed; the removal was sent again during a fault."""
+    hosts.add(now=day(9))
+    hosts.remove(NAME, now=day(10))
+    hosts.set(request.param, "refuse", REF)
+    hosts.rc = hosts.finish(hosts.bundles()[1])
+    hosts.clear(request.param, "refuse")
+    return hosts
+
+
+def test_a_removed_entry_stays_removed_during_a_fault(removed_then_unreadable):
+    # Arrange
+    hosts = removed_then_unreadable
+    # Act
+    names = hosts.names("ctl") | hosts.names("worker")
+    # Assert
+    assert (hosts.rc, NAME in names) == (1, False)
+
+
+def test_the_next_approve_does_not_bring_a_removed_entry_back(removed_then_unreadable):
+    # Arrange
+    hosts = removed_then_unreadable
+    # Act
+    rc = hosts.approve(now=day(11))
+    # Assert
+    in_line = hosts.pair("ctl") == hosts.pair("worker")
+    assert (rc, NAME in hosts.names("ctl"), in_line) == (0, False, True)
 
 
 @pytest.mark.parametrize("reference", ["absent.gpg", OWNER])
@@ -77,21 +96,6 @@ def test_a_bundle_with_another_reference_payload_is_refused(hosts, reference):
     error = raised(hosts.finish, folder)
     # Assert
     assert ("reference payload" in str(error), hosts.pairs()) == (True, before)
-
-
-def test_a_host_that_went_back_twice_can_catch_up(hosts):
-    # Arrange -- the worker refuses the second change, later also the first
-    hosts.add(now=day(9))
-    hosts.set("worker", "refuse", f"{NAME} second.gpg")
-    hosts.add("second.gpg", now=day(10))
-    hosts.finish(hosts.bundles()[0])
-    went_back = hosts.pair("worker") == hosts.base
-    hosts.clear("worker", "refuse")
-    # Act
-    rcs = [hosts.finish(folder) for folder in hosts.bundles()]
-    # Assert
-    in_line = hosts.pair("worker") == hosts.pair("ctl")
-    assert (went_back, rcs, in_line) == (True, [0, 0], True)
 
 
 # --- the controller ------------------------------------------------------------

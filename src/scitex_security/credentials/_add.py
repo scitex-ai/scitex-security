@@ -42,6 +42,7 @@ from typing import Callable, Mapping, Optional
 from .._rotate import _crypto as crypto
 from .._rotate._common import Abort, say, sha256
 from .._rotate._install import install_all
+from .._rotate._logic import next_stamp
 from .._rotate._settings import RotateSettings
 from ._approve import check_ciphertext
 from ._release import confirm_install, log_decision, sign_and_install
@@ -135,8 +136,7 @@ def add_ciphertext(
     base = crypto.installed_manifest_bytes(cfg)
     installed = json.loads(base)
     stamp = (now or _dt.datetime.now(_dt.timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
-    # Full UTC second, as in approve: two adds on one day must differ.
-    generation = f"{stamp}-{name.split('@')[0].split('.')[0]}-add"
+    generation = f"{next_stamp(installed, now)}-{name.split('@')[0].split('.')[0]}-add"
     manifest = manifest_add_entry(installed, name, sha256(cipher), kind, generation)
     if not manifest_delta_is_new(installed, json.loads(manifest), name):
         raise Abort("candidate manifest is not a single new entry")

@@ -1,5 +1,6 @@
 """Pure-logic tests for rotate-credential (in-memory fixtures; no keys, no network)."""
 
+import datetime as _dt
 import json
 import re
 import subprocess
@@ -14,9 +15,9 @@ from scitex_security._rotate._logic import (
     LoadedEnv,
     check_env_diff,
     infer_kind,
-    is_later_generation,
     manifest_delta_is_plus_one,
     manifest_plus_one,
+    next_stamp,
     parse_probe_output,
     parse_variables,
     payload_tag,
@@ -335,7 +336,7 @@ def test_delta_rejects_a_changed_top_level_field():
         ("20261225T100000Z-a-approve", "first", True),
         ("2026-11-27-old", "20261225T090000Z-b-add", False),
         ("first", "20261225T090000Z-b-add", False),
-        ("2026-11-27-old", "2026-11-27-old", False),
+        ("20261225T100000Z-a-approve", "20261225T100000Z-b-add", True),
     ],
 )
 def test_order_of_generations(tmp_path, installed, candidate, later):
@@ -344,12 +345,39 @@ def test_order_of_generations(tmp_path, installed, candidate, later):
     a.write_text(json.dumps({"generation": installed}))
     b.write_text(json.dumps({"generation": candidate}))
     # Act
-    python = is_later_generation(json.loads(a.read_text()), json.loads(b.read_text()))
-    host = subprocess.run(
+    rc = subprocess.run(
         [sys.executable, "-I", "-c", DELTA_CHECK, str(a), str(b), "new", "x.gpg"]
     ).returncode
     # Assert
-    assert (python, host == 3) == (later, later)
+    assert (rc == 3) == later
+
+
+@pytest.mark.parametrize(
+    "installed,expected",
+    [
+        ("20261225T085900Z-a-approve", "20261225T090000Z"),
+        ("20261225T090000Z-a-approve", "20261225T090001Z"),
+        ("20351231T235959Z-a-approve", "20360101T000000Z"),
+        ("2026-12-26-old", "20261226T000001Z"),
+        ("first", "20261225T090000Z"),
+    ],
+)
+def test_next_stamp_is_later_than_the_installed_one(installed, expected):
+    # Arrange
+    now = _dt.datetime(2026, 12, 25, 9, 0, 0, 500000, tzinfo=_dt.timezone.utc)
+    # Act
+    stamp = next_stamp({"generation": installed}, now)
+    # Assert
+    assert stamp == expected
+
+
+def test_next_stamp_refuses_a_generation_that_is_no_time():
+    # Arrange
+    installed = {"generation": "20261399-odd"}
+    # Act
+    error = raised(next_stamp, installed)
+    # Assert
+    assert "20261399-odd" in str(error)
 
 
 def test_payload_tag_is_first_eight_hex_after_prefix():

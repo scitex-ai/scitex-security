@@ -94,10 +94,10 @@ The checks of `approve`, and in addition:
 ## When a host fails
 
 The controller is installed first; unless it passes (also when it is
-skipped), no other host is tried. A failed host goes back to its previous
-manifest and signature. The command exits 1, lists which manifest each
-host has, keeps the signed bundle and prints the command that finishes the
-work:
+skipped), no other host is tried. A host on which the change fails goes back
+to its previous manifest and signature. The command exits 1, lists which
+manifest each host has, keeps the signed bundle and prints the command that
+finishes the work:
 
 ```bash
 scitex-security credentials install-bundle <bundle directory> --dry-run   # who misses it
@@ -106,20 +106,26 @@ scitex-security credentials install-bundle <bundle directory>
 
 It sends the same manifest and signature; nothing is signed again. Only a
 host with the manifest the bundle was built on, or with an interrupted
-install of it, gets the bundle. A host that has it already is verified
-again, and goes back to the newest earlier manifest the issuer signed if
-the new or the reference payload does not verify. So it can be repeated
+install of it, gets the bundle. A host that has it already is only verified
+again: if the new or the reference payload does not verify there now, the
+command exits 1 and nothing changes on that host. So it can be repeated
 until it exits 0. When several bundles were missed, send them in the order
 they were made. `--yes` is refused for a bundle with a new entry (`add`,
 `rotate`).
 
 - Hosts only move forward: a host refuses a manifest it has had before,
-  and one with an earlier `generation` time than the installed one. To go
-  back to an earlier value, `approve` it again.
+  and one whose `generation` time is not later than the installed one's (a
+  rotation keeps the generation). To go back to an earlier value, `approve`
+  it again.
+- The time of a new generation is the controller's clock, or one second
+  after the installed generation if that is later. Hosts compare only the
+  times in the manifests, never their own clocks.
 - The directory must be yours, not writable by others, and hold regular
   files. It is only read; the hosts get a checked private copy.
 - After a failed `add`, a host without the entry also accepts the
-  `remove` of that entry, so `remove` brings all hosts in line.
+  `remove` of that entry, so `remove` brings all hosts in line. A host that
+  was down during that `remove` comes into line with the next change;
+  `install-bundle` does not send it the `remove`.
 - A manifest signed by an earlier issuer is no base for a change:
   `install-bundle` cannot help there. The administrator signs the installed
   manifest again with the pinned issuer first.

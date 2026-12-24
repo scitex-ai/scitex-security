@@ -27,7 +27,6 @@ from .._rotate import _bundle as bundles
 from .._rotate import _crypto as crypto
 from .._rotate._common import Abort, say, sha256
 from .._rotate._install import install_all, is_unfinished
-from .._rotate._logic import is_later_generation
 from .._rotate._settings import RotateSettings
 
 CONFIRM_WORD = "install"
@@ -87,11 +86,6 @@ def sign_and_install(
 ) -> int:
     """Sign ``manifest``, install it on every host and log the outcome. Returns 0 or 1."""
     try:
-        if is_later_generation(json.loads(base), json.loads(manifest)):
-            raise Abort(
-                "the installed manifest is of a later time than this host's clock; "
-                "correct the clock (nothing signed)"
-            )
         work = crypto.expand(cfg.runtime_dir) / work_name
         work.mkdir(mode=0o700, parents=True)
         if cipher is not None:
@@ -151,11 +145,11 @@ def install_bundle(
 
     Only a host that holds the manifest the bundle was built on, or an
     incomplete pair of it, gets it; the word is asked for these. A host that
-    has it is verified again, and goes back to its newest earlier signed
-    manifest when that fails. Other hosts are contacted only once the
-    controller has, or had, this manifest. ``directory`` is only read: the
-    files are checked in, and sent from, a private copy. Returns 0 when no
-    host misses the bundle any more, else 1.
+    has it is only verified again; it keeps the manifest when that fails.
+    Other hosts are contacted only once the controller has, or had, this
+    manifest. ``directory`` is only read: the files are checked in, and sent
+    from, a private copy. Returns 0 when no host misses the bundle any more,
+    else 1.
     """
     kept = Path(directory).expanduser().resolve()
     if not signer_available(cfg):

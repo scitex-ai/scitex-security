@@ -10,7 +10,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `credentials add NAME --ciphertext F --sha256 X [--kind K] [--dry-run]`: add a NEW already-encrypted payload to the signed manifest. `approve` and `put` only change an existing entry, so a new consumer had no supported path. The same pre-signing checks as `approve` apply (pinned hash, recipients equal to the reference payload's, one clean decrypt), plus: a plain `*.gpg` name not yet in the manifest; a kind in `approvable_kinds` (default `secret_value`), never `shell_config`; and a candidate equal to the installed manifest plus exactly that entry and a new generation. **No `--yes`:** signing and installing always need `install` typed on a terminal; piped input is refused. It refuses to proceed unless the issuer signing key is usable (controller only). A new per-host installer mode, `new`, re-checks the single-entry delta and verifies both the new payload and the reference payload, rolling back if either does not verify. Decisions go to the 0600 log with names and hashes only.
-- `credentials install-bundle DIR [--dry-run] [--yes]`: sends a kept, already signed bundle to the hosts that miss it, with the same manifest and signature. It can be repeated: a host that already has the change is verified again (and returns to its newest earlier signed manifest if that fails), and a host with an unrelated or later manifest is not written to. DIR must be the user's own, not writable by others; it is only read, and the hosts get a checked private copy.
+- `credentials install-bundle DIR [--dry-run] [--yes]`: sends a kept, already signed bundle to the hosts that miss it, with the same manifest and signature. It can be repeated: a host that already has the change is only verified again (a failure is reported and changes nothing there), and a host with an unrelated or later manifest is not written to. DIR must be the user's own, not writable by others; it is only read, and the hosts get a checked private copy.
 - `scitex_security.password`: random passwords from the standard-library `secrets` module, at least one character from every enabled class, uniform over the allowed characters (whole candidates are redrawn, so no class bias). `generate(length, count, classes, allowed_symbols, avoid_lookalikes)` checks a request against the rules and returns the passwords with `entropy_bits`; `rules()` is the rule set (alphabets, defaults, limits); `snippets()` is the standalone Python and JavaScript reference code as text. `scitex-security password make` and `password show-rules` are the command line. Taken from the SciTeX Hub, so that there is one source; the Hub still has its own copy.
 
 ### Fixed
@@ -39,7 +39,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The signature of the installed manifest is verified against the pinned issuer before a new
   manifest is built on it.
 - Hosts only move forward: a host refuses a manifest it has had before, and one whose `generation`
-  time is earlier than the installed one's. To return to an earlier value, approve it again.
+  time is not later than the installed one's. To return to an earlier value, approve it again.
+- The time of a new `generation` is the controller's clock, or one second after the installed
+  generation if that is later (`add`, `approve`, `put`, `remove`; a rotation keeps the generation).
 - A project's `.scitex/security/config.yaml` may no longer set the trust settings (`trust_dir`,
   `issuer_fingerprint`, `signing_home`, `verifier`, `gpgv`, `python`) for `rotate-credential` and
   the `credentials` commands, `status` and `check` included. Use the user's config, `--config` or

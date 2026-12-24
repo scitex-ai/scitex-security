@@ -41,6 +41,7 @@ put() {
   sudo -n mv "$T/manifest.json.sig.new" "$T/manifest.json.sig"
 }
 # Return to the pair kept in $B, report whether it is really back, and stop.
+# Only for a pair that this run has put in place or completed ($B is set).
 undo() {
   put "$B"
   if [ "$(sha "$T/manifest.json")" = "$(sha "$B/manifest.json")" ] && [ "$(sha "$T/manifest.json.sig")" = "$(sha "$B/manifest.json.sig")" ]; then
@@ -53,12 +54,6 @@ undo() {
   fi
   exit 1
 }
-# The newest signed manifest of the history from which this change starts.
-earlier() {
-  /usr/bin/python3 -I -c "$DELTA" "$T/history" "$D/manifest.json" "$MODE" "$NEW" 2>/dev/null | while IFS= read -r d; do
-    if [ "$(signer "$d")" = "$FPR" ]; then echo "$d"; break; fi
-  done
-}
 sudo -n true 2>/dev/null || fail "no passwordless sudo"
 [ "$(sha256sum "$D/manifest.json" | cut -d' ' -f1)" = "$EXP_M" ] || fail "manifest sha"
 [ "$(sha256sum "$D/manifest.json.sig" | cut -d' ' -f1)" = "$EXP_S" ] || fail "sig sha"
@@ -66,20 +61,19 @@ cur=$(sha "$T/manifest.json"); cursig=$(sha "$T/manifest.json.sig")
 GPGV=$(/usr/bin/python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["gpgv"])' "$T/config.json")
 G=$(id -gn root); B=""; SAVED=""
 if [ "$cur" = "$EXP_M" ] && [ "$cursig" = "$EXP_S" ]; then
-  echo "$H already installed"
-  B=$(earlier)
+  echo "$H already installed"  # only verified below
 else
   vs=$(signer "$D"); [ "$vs" = "$FPR" ] || fail "gpgv VALIDSIG primary=$vs"
   # Same manifest with another signature: an interrupted run; only the pair is completed.
   if [ "$cur" != "$EXP_M" ]; then
-    # Only forward: never to a manifest this host has had, nor to one of an earlier generation.
+    # Only forward: never to a manifest this host has had, nor to one whose generation is not later.
     for d in "$T"/history/*/; do
       [ "$(sha "${d}manifest.json")" != "$EXP_M" ] || fail "a later manifest replaced this one here; nothing changed"
     done
     /usr/bin/python3 -I -c "$DELTA" "$T/manifest.json" "$D/manifest.json" "$MODE" "$NEW"
     case $? in
       0) ;;
-      3) fail "the installed manifest is of a later generation; nothing changed" ;;
+      3) fail "the installed manifest is not of an earlier generation; nothing changed" ;;
       *) fail "manifest delta is not the expected single change ($MODE) vs installed" ;;
     esac
     if [ "$MODE" = new ]; then
@@ -109,8 +103,8 @@ if [ "$MODE" = remove ]; then r1=0; else /usr/bin/python3 -I "$VERIFIER" "$NEW" 
 /usr/bin/python3 -I "$VERIFIER" "$REF" "$PW/$REF" >/dev/null 2>&1; r2=$?
 if [ $r1 -ne 0 ] || [ $r2 -ne 0 ]; then
   why="new payload rc=$r1, reference payload $REF rc=$r2"
-  [ -n "${B:-}" ] && undo "$why"
-  fail "does not verify: $why"
+  [ -n "$B" ] && undo "$why"
+  fail "installed and signed, but the payload does not verify here now; nothing changed; run again when the cause is gone ($why)"
 fi
 # Ciphertext reaches the payload dir through the dotfiles PR; placing it here would block that pull.
 [ -e "$OVR/$OLD" ] && echo "$H WARN host override present for $OLD (rotation will not apply until removed)"
@@ -166,16 +160,16 @@ def shell_path(path: str) -> str:
 
 
 #: Delta rule each host enforces before replacing its installed manifest
-#: (exit status 0: allowed, 3: the installed one is of a later generation).
-#: Given a history directory instead, it prints the kept manifests from which
-#: the candidate is the allowed change, the newest first.
-#: The order of generations is that of :func:`._logic.is_later_generation`.
+#: (exit status 0: allowed, 3: the candidate's generation is not later). It
+#: compares only the times in the two manifests, read as in
+#: :func:`._logic.generation_time`, never the host's clock. "add" keeps the
+#: generation, so there the times may be equal.
 #: Mirrors :func:`._logic.manifest_delta_is_plus_one` ("add") and, in
 #: :mod:`scitex_security.credentials`, :func:`manifest_delta_is_replace`
 #: ("replace"), :func:`manifest_delta_is_new` ("new") and
 #: :func:`manifest_without` ("remove").
 DELTA_CHECK = r"""
-import glob, json, os, re, sys
+import json, re, sys
 def when(doc):
     m = re.match(r"(\d{4})-?(\d\d)-?(\d\d)(?:T(\d{6})Z)?(?!\d)", str(doc.get("generation") or ""))
     return "".join(m.groups("000000")) if m else ""
@@ -206,21 +200,9 @@ def allowed(a, b, mode, name):
                 and all(pa[n].get("kind") != "shell_config" for n in rm))
     return False
 source, target, mode, name = sys.argv[1:]
-b = json.load(open(target))
-if os.path.isdir(source):
-    found = []
-    for path in glob.glob(glob.escape(source) + "/*/manifest.json"):
-        try:
-            a = json.load(open(path))
-            if when(a) <= when(b) and allowed(a, b, mode, name):
-                found.append((when(a), os.stat(path).st_ctime, os.path.dirname(path)))
-        except (OSError, ValueError, AttributeError, TypeError, KeyError):
-            continue
-    for _, _, folder in sorted(found, reverse=True):
-        print(folder)
-    sys.exit(0)
-a = json.load(open(source))
-sys.exit(3 if when(a) > when(b) else 0 if allowed(a, b, mode, name) else 1)
+a, b = json.load(open(source)), json.load(open(target))
+late = when(a) > when(b) or (mode != "add" and when(a) == when(b) != "")
+sys.exit(3 if late else 0 if allowed(a, b, mode, name) else 1)
 """
 
 MODES = ("add", "replace", "remove", "new")
@@ -249,9 +231,11 @@ def render_installer(
     that already holds a different file or an override of that name refuses.
 
     In every mode the new payload must verify from the bundle and
-    ``reference`` must still verify; otherwise, or when a file cannot be
-    moved into place, the host returns to its previous manifest and
-    signature. Running the same bundle again completes an interrupted run.
+    ``reference`` must still verify. When that fails, or a file cannot be
+    moved into place, the host returns to the manifest and signature it had
+    before this run (before the interrupted run, if this one completes it).
+    A host that has the bundle already is only verified: a failure is
+    reported and its manifest stays.
     """
     if mode not in MODES:
         raise Abort(f"unknown install mode {mode!r}")

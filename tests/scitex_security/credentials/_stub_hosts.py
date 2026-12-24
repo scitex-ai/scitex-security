@@ -30,6 +30,7 @@ from scitex_security.credentials import (
     add_ciphertext,
     approve_ciphertext,
     install_bundle,
+    put_value,
     remove_payloads,
 )
 
@@ -216,6 +217,19 @@ class StubFleet:
 
     def approve(self, name: str = OWNER, **kw) -> int:
         return self._release(approve_ciphertext, name, yes=True, **kw)
+
+    def put(self, name: str = OWNER, **kw) -> int:
+        """``credentials put``, encrypting with the hosts' test key."""
+        return put_value(
+            self.cfg,
+            name,
+            "new-value",
+            yes=True,
+            encrypt=lambda cfg, plain, reference: encrypt(self.keys, "host", plain),
+            gnupghome=str(self.keys["base"] / "host"),
+            sign=dummy_sign(self.keys),
+            **kw,
+        )
 
     def remove(self, *names: str, **kw) -> int:
         sign = dummy_sign(self.keys)
