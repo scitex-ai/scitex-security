@@ -84,13 +84,16 @@ def run(
 
     ``env`` defaults to :func:`safe_env` for the current home.
     """
-    proc = subprocess.run(
-        list(args),
-        input=data,
-        capture_output=True,
-        timeout=timeout,
-        env=dict(env) if env is not None else safe_env(Path.home()),
-    )
+    try:
+        proc = subprocess.run(
+            list(args),
+            input=data,
+            capture_output=True,
+            timeout=timeout,
+            env=dict(env) if env is not None else safe_env(Path.home()),
+        )
+    except OSError as exc:
+        raise Abort(f"cannot run {args[0]} ({type(exc).__name__})") from None
     if check and proc.returncode:
         raise Abort(f"{what} failed (rc={proc.returncode})")
     return proc

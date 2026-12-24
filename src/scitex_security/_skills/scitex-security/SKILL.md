@@ -37,7 +37,7 @@ signatures.
 - [05_domain-watch.md](05_domain-watch.md) — look-alike domain watch (typos, homoglyphs, TLD swaps; DNS/MX, CT, RDAP; alerts)
 - [06_secret-redaction.md](06_secret-redaction.md) — `redact`: gitleaks + exact credential env values; Claude Code PostToolUse hook mode
 - [07_credential-rotation.md](07_credential-rotation.md) — operator-run `rotate-credential` for signed encrypted payloads
-- [08_credentials.md](08_credentials.md) — `credentials status/check` (audit) and `approve/rotate` (rotation); `migrate-layout`
+- [08_credentials.md](08_credentials.md) — `credentials status/check` (audit), `add/approve/put/remove/rotate` (changes), `install-bundle` (finish after a failed host); `migrate-layout`
 - [09_password-store.md](09_password-store.md) — `secret encrypt/decrypt/list/list-recipients`: GPG store to every host, byte-exact stdout contract
 - [10_secret-grants.md](10_secret-grants.md) — just-in-time grants: restricted secrets, `secret request/grant-status/read-granted/revoke`, the keeper, approval channels, audit
 - [11_secret-grant-keeper.md](11_secret-grant-keeper.md) — running the grant keeper: `serve-grants`, the `relay-grants --client` forced command, roles, the `mail` and `command` approval channels

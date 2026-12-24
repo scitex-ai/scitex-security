@@ -46,6 +46,25 @@ def test_clean_bash_load_hashes_functions_identically_after_replacement():
     assert new.functions_sha256 == old.functions_sha256
 
 
+def test_confirmation_is_never_read_from_a_pipe_without_a_terminal():
+    # Arrange
+    pkg_parent = str(Path(scitex_security.__file__).resolve().parent.parent)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin"), "PYTHONPATH": pkg_parent}
+    code = "from scitex_security._rotate._crypto import read_confirmation as r; r('?')"
+    # Act
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        input="install\n",
+        capture_output=True,
+        text=True,
+        env=env,
+        start_new_session=True,
+        timeout=30,
+    )
+    # Assert
+    assert "no controlling terminal" in proc.stderr
+
+
 def test_value_is_never_read_from_a_pipe_without_a_terminal():
     # Arrange
     pkg_parent = str(Path(scitex_security.__file__).resolve().parent.parent)

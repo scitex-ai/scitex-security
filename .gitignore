@@ -26,6 +26,7 @@ docs/sphinx/api/
 .scitex/dev/*
 .scitex/security/*
 !.scitex/dev/config.yaml
+!.scitex/dev/cli-audit-dict.yaml
 !.scitex/security/runtime/
 .scitex/security/runtime/*
 !.scitex/security/runtime/.gitkeep
