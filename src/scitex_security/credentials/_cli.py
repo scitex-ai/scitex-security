@@ -203,7 +203,7 @@ def put_cmd(payload, value_stdin, dry_run, yes, config_path) -> None:
     """
     from ._mutate import put_value, read_value_stdin
 
-    cfg = _settings(config_path, signing=True)
+    cfg = _settings(config_path)
     _common.CHANNEL = _PlainChannel()
     try:
         value = read_value_stdin(click.get_binary_stream("stdin"))
@@ -230,7 +230,7 @@ def remove_cmd(payloads, dry_run, yes, config_path) -> None:
     """
     from ._mutate import remove_payloads
 
-    cfg = _settings(config_path, signing=True)
+    cfg = _settings(config_path)
     _common.CHANNEL = _PlainChannel()
     try:
         status = remove_payloads(cfg, payloads, dry_run=dry_run, yes=yes)
@@ -281,7 +281,7 @@ def approve_cmd(
     """
     from ._approve import approve_ciphertext
 
-    cfg = _settings(config_path, signing=True)
+    cfg = _settings(config_path)
     _common.CHANNEL = _PlainChannel()
     try:
         status = approve_ciphertext(
@@ -347,7 +347,7 @@ def tidy_history_cmd(dry_run, config_path) -> None:
     """
     from .._rotate._install import tidy_all
 
-    cfg = _settings(config_path, signing=True)
+    cfg = _settings(config_path)
     if not cfg.reference_payload:
         raise click.ClickException("rotate_credential.reference_payload is required")
     _common.CHANNEL = _PlainChannel()

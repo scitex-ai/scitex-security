@@ -115,38 +115,29 @@ def checkout(tmp_path):
         os.environ.update({k: v for k, v in before.items() if v is not None})
 
 
-def test_project_config_may_not_set_trust_for_a_signing_command(checkout):
+def test_project_config_may_not_set_trust(checkout):
     # Arrange
     wanted = "may not set trust_dir, issuer_fingerprint"
     # Act
-    error = raised(load_rotate_settings, signing=True)
+    error = raised(load_rotate_settings)
     # Assert
     assert wanted in str(error)
 
 
-def test_project_config_still_serves_a_reading_command(checkout):
+def test_the_same_file_named_explicitly_is_accepted(checkout):
     # Arrange
     expected = "/somewhere/else"
     # Act
-    cfg = load_rotate_settings()
+    cfg = load_rotate_settings(checkout)
     # Assert
     assert cfg.trust_dir == expected
 
 
-def test_the_same_file_named_explicitly_serves_a_signing_command(checkout):
-    # Arrange
-    expected = "/somewhere/else"
-    # Act
-    cfg = load_rotate_settings(checkout, signing=True)
-    # Assert
-    assert cfg.trust_dir == expected
-
-
-def test_the_users_own_config_in_a_repository_serves_a_signing_command(checkout):
+def test_the_users_own_config_in_a_repository_is_accepted(checkout):
     # Arrange -- a home directory that is itself a git checkout
     os.environ["SCITEX_DIR"] = str(checkout.parent.parent)
     # Act
-    cfg = load_rotate_settings(signing=True)
+    cfg = load_rotate_settings()
     # Assert
     assert cfg.trust_dir == "/somewhere/else"
 
@@ -154,6 +145,8 @@ def test_the_users_own_config_in_a_repository_serves_a_signing_command(checkout)
 @pytest.mark.parametrize(
     "args",
     [
+        ["credentials", "status"],
+        ["credentials", "check", "x.gpg"],
         ["credentials", "add", "x.gpg", "--ciphertext", __file__, "--sha256", "0" * 64],
         ["credentials", "approve", "x", "--ciphertext", __file__, "--sha256", "0" * 64],
         ["credentials", "put", "x.gpg", "--value-stdin"],
@@ -163,7 +156,7 @@ def test_the_users_own_config_in_a_repository_serves_a_signing_command(checkout)
     ],
     ids=lambda a: a[1],
 )
-def test_every_signing_command_refuses_the_project_config(checkout, args):
+def test_every_credentials_command_refuses_the_project_config(checkout, args):
     # Arrange
     runner = CliRunner(env=cli_env())
     # Act

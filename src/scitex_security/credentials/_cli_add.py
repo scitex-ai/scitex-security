@@ -57,7 +57,7 @@ def add_cmd(
     """
     from ._add import add_ciphertext
 
-    cfg = _settings(config_path, signing=True)
+    cfg = _settings(config_path)
     _common.CHANNEL = _PlainChannel()
     try:
         status = add_ciphertext(
@@ -90,8 +90,10 @@ def install_bundle_cmd(directory, dry_run, yes, config_path) -> None:
 
     For after add, approve, put, remove or rotate reported a failed host:
     the same manifest and the same signature, nothing is signed again. A
-    host that has it already is left alone, so this can be repeated.
-    Exits 1 while a host still misses the change.
+    host that has it already is only verified again, so this can be
+    repeated. A host with a later manifest keeps it. DIRECTORY must be
+    yours and not writable by others; it is only read. Exits 1 while a
+    host still misses the change or does not verify.
 
     \b
     Example:
@@ -100,7 +102,7 @@ def install_bundle_cmd(directory, dry_run, yes, config_path) -> None:
     """
     from ._release import install_bundle
 
-    cfg = _settings(config_path, signing=True)
+    cfg = _settings(config_path)
     _common.CHANNEL = _PlainChannel()
     try:
         status = install_bundle(cfg, directory, dry_run=dry_run, yes=yes)

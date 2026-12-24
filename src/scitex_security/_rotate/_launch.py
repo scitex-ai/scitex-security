@@ -61,31 +61,27 @@ class RotationConfigError(Exception):
 
 def load_rotate_settings(
     config_path: "str | os.PathLike[str] | None" = None,
-    *,
-    signing: bool = False,
 ) -> RotateSettings:
     """Validated ``rotate_credential`` settings from the scitex-security config chain.
 
-    ``signing=True`` is for every command that changes the trust directory:
-    the trust settings must then come from the operator's own file, not from
-    the project configuration of the checkout the command is run in.
+    The trust settings must come from the operator's own file, not from the
+    project configuration of the checkout the command is run in.
 
     Raises
     ------
     RotationConfigError
-        If a required key is missing, a value is malformed, or (``signing``)
-        a project configuration sets a trust key.
+        If a required key is missing, a value is malformed, or a project
+        configuration sets a trust key.
     """
     section = config_section(load_config(config_path), "rotate_credential")
-    if signing:
-        path = find_config_path(config_path)
-        keys = [k for k in TRUST_KEYS if k in section]
-        if keys and is_project_config(path, config_path):
-            raise RotationConfigError(
-                f"{path} is the project configuration of the current directory; it may "
-                f"not set {', '.join(keys)} for a command that signs or installs. Run "
-                "it from another directory, or name the file with --config"
-            )
+    path = find_config_path(config_path)
+    keys = [k for k in TRUST_KEYS if k in section]
+    if keys and is_project_config(path, config_path):
+        raise RotationConfigError(
+            f"{path} is the project configuration of the current directory; it may "
+            f"not set {', '.join(keys)}. Run the command from another directory, or "
+            "name the file with --config"
+        )
     try:
         return settings_from_mapping(section)
     except Abort as exc:
@@ -136,7 +132,7 @@ def rotate_credential(
     -------
     $ scitex-security rotate-credential bash-config-<hex>.gpg GH_TOKEN --dry-run
     """
-    cfg = settings or load_rotate_settings(config_path, signing=True)
+    cfg = settings or load_rotate_settings(config_path)
     request = {
         "settings": cfg.to_dict(),
         "payload": payload,

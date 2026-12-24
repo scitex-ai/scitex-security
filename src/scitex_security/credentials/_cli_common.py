@@ -21,11 +21,11 @@ class _PlainChannel(_common.Channel):
         click.echo(fields.get("text") or fields.get("message") or event)
 
 
-def _settings(config_path: Optional[str], signing: bool = False):
+def _settings(config_path: Optional[str]):
     from .._rotate._launch import RotationConfigError, load_rotate_settings
 
     try:
-        return load_rotate_settings(config_path, signing=signing)
+        return load_rotate_settings(config_path)
     except (RotationConfigError, ConfigError) as exc:
         raise click.ClickException(str(exc)) from None
 
