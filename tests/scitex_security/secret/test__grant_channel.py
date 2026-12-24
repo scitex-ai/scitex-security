@@ -64,14 +64,17 @@ def test_the_question_passes_the_real_notice_template_with_the_longest_reason():
     # Act
     subject, body = stxn.render_template("notice", notice_data(ASK))
     # Assert
+    # scitex-notification owns the form of the prefix; the rest is ours.
     assert (
-        subject,
+        subject.endswith(
+            "agent-a] NEEDS-YOU: secret tmp-token for agent-a, 30m?",
+        ),
         'A) approve: reply "OK ABCD-EFGH"' in body,
         "-> recommend: B" in body,
         "reason given by the agent: " + "r" * 160 in body,
         "g-20260101000000-0a0b0c0d" in body,
     ) == (
-        "[SciTeX][agent-a] NEEDS-YOU: secret tmp-token for agent-a, 30m?",
+        True,
         True,
         True,
         True,
