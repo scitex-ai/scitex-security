@@ -35,22 +35,34 @@ hosts if the exporter and viewer run on separate hosts.
 
 ## Browser approval
 
-Deploy the review view with a dedicated Unix account on the same host
-as the Keeper. List that account in `secret_grants.review_users` and
-give it access to the Keeper socket. The account must be distinct from
-relay and administrator accounts. It can retrieve pending review details
-and submit approval proofs.
+The operator approves on the page: one tap plus the 6 digits of his keeper
+authenticator entry, or refuses with one tap. No code from a mail.
 
-Set `SCITEX_SECURITY_KEEPER_REVIEW_SOCKET` to the absolute local socket
-path in Django and serve the operator app over HTTPS. The approval form
-uses Django sessions and CSRF protection. Keep the request email and the
-operator's authenticator in service. The Keeper checks both codes,
-applies the original grant rules and records the review actor without
-storing either code.
+Give the console a dedicated account on the Keeper host, listed in
+`secret_grants.review_users` and distinct from relay and administrator
+accounts. It can list pending requests, refuse one, and pass on an
+approval; the approval still needs the operator's authenticator code
+(window `review_totp_max_age`, default 60 s), so the account alone
+approves nothing.
 
-Use `GET api/reviews/` to list pending requests in JSON and obtain a CSRF
-cookie. Submit an approval with `POST api/reviews/` and the form fields
-`grant_id`, `request_code` and `totp`. Send the same active superuser
-session and the CSRF token with the POST. The response contains the grant
-ID and resulting Keeper state. The browser form and API share the same
-Keeper socket and verification.
+Reach the Keeper either way (not both):
+
+- same host: `SCITEX_SECURITY_KEEPER_REVIEW_SOCKET` = absolute socket path;
+- another host (scitex.ai): `SCITEX_SECURITY_KEEPER_REVIEW_RELAY` = an argv
+  such as `["ssh", "-T", "scitex-keeper-review"]`, whose key on the Keeper
+  forces `scitex-security secret relay-review --socket S`.
+
+A notifier needs less: give it its own key that forces `relay-review
+--pending-only --socket S`. It gets the ids of pending requests, no names or
+reasons, and can neither approve nor refuse.
+
+With `channel_options.approve_url` set, the mail is a notice with that link
+and no code; the mailbox is not read for answers (`mail_replies: false`
+unless set). `serve-grants` refuses notice mode without `review_users`.
+
+`GET api/reviews/` lists pending requests in JSON and sets the CSRF cookie.
+`POST api/reviews/` with `grant_id` and `totp` approves; with `grant_id`
+and `decision=refuse` refuses. Send the active superuser session and the
+CSRF token. The answer has the grant ID, the Keeper state and, when not
+approved, the reason. Audit: `console-review` / `console-deny` with the
+operator label and `via: console`; codes are never recorded.

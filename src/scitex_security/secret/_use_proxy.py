@@ -182,19 +182,41 @@ def make_server(name: str, agent: Optional[str] = None, tcp: bool = False,
 
 
 def serve(name: str, agent, tcp: bool, on_ready) -> None:
-    server, where, directory = make_server(name, agent, tcp)
+    """Serve until SIGTERM / Ctrl-C; the private directory never outlives it.
+
+    SIGTERM raises ``SystemExit`` wherever the main thread is. Everything
+    from creating the directory to serving is therefore inside the ``try``:
+    a caller that stops the proxy as soon as it has read the printed socket
+    lands while ``on_ready`` is still running, and the directory must go
+    then too. The first SIGTERM makes later ones ignored, so a second one
+    cannot cut the removal short.
+    """
 
     def stop(*_):  # SIGTERM ends it like Ctrl-C, so the directory is removed
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         raise SystemExit(0)
 
     previous = signal.signal(signal.SIGTERM, stop)
-    on_ready(where, directory)
+    server = directory = None
     try:
+        # Held back for the instant between creating the directory and
+        # knowing its name; delivered right after (the finally removes it).
+        held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        try:
+            directory = private_dir()
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, held)
+        server, where, _ = make_server(name, agent, tcp, directory)
+        on_ready(where, directory)
         server.serve_forever(poll_interval=0.5)
     finally:
-        server.server_close()
-        shutil.rmtree(directory, ignore_errors=True)
-        signal.signal(signal.SIGTERM, previous)
+        try:
+            if server is not None:
+                server.server_close()
+            if directory is not None:
+                shutil.rmtree(directory, ignore_errors=True)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
 
 
 __all__ = ["KEY_HEADER", "make_server", "serve"]

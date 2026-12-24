@@ -376,3 +376,41 @@ def test_parse_ttl_refuses_a_second_line():
     exc = refusal(parse_ttl, text)
     # Assert
     assert (exc is not None and exc.code) == 2
+
+
+# ------------------------------------------- session-friendly defaults (2026-12-22)
+def test_without_a_config_value_the_limits_are_session_friendly(tmp_path):
+    # Arrange
+    config = {"secret_grants": {"allow": "tmp-*"}}
+    # Act
+    s = GrantSettings.load(config, {"HOME": str(tmp_path)})
+    # Assert
+    assert (
+        s.max_reads,
+        s.default_ttl_s,
+        s.max_ttl_s,
+        s.max_requests_per_hour,
+        s.max_pending,
+        s.factors,
+    ) == (0, 2 * 3_600, 8 * 3_600, 20, 1, ("code", "totp"))
+
+
+def test_an_explicit_config_value_still_wins_over_the_defaults(tmp_path):
+    # Arrange
+    config = {
+        "secret_grants": {
+            "max_reads": 1,
+            "default_ttl": "30m",
+            "max_ttl": "1h",
+            "max_requests_per_hour": 5,
+        }
+    }
+    # Act
+    s = GrantSettings.load(config, {"HOME": str(tmp_path)})
+    # Assert
+    assert (s.max_reads, s.default_ttl_s, s.max_ttl_s, s.max_requests_per_hour) == (
+        1,
+        1_800,
+        3_600,
+        5,
+    )

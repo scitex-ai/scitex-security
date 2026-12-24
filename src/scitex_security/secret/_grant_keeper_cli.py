@@ -2,11 +2,12 @@
 # -*- coding: utf-8 -*-
 # File: src/scitex_security/secret/_grant_keeper_cli.py
 
-"""``scitex-security secret {enroll-totp,relay-grants}``: keeper-side commands.
+"""``scitex-security secret {enroll-totp,relay-grants,relay-review}``: keeper-side commands.
 
 ``enroll-totp`` puts the operator's authenticator app on the keeper;
 ``relay-grants`` is the forced command through which clients on other hosts
-reach the keeper's socket. Both run on the keeper host only.
+reach the keeper's socket; ``relay-review`` the one through which the
+operator console on another host does. All run on the keeper host only.
 """
 
 from __future__ import annotations
@@ -191,9 +192,52 @@ def relay_cmd(socket_path, client, agent) -> None:
         sys.exit(1)
 
 
+@click.command("relay-review")
+@click.option("--socket", "socket_path", default=None, help="The keeper's socket.")
+@click.option(
+    "--pending-only",
+    is_flag=True,
+    help="Pass only the list of pending requests, and of it only the ids.",
+)
+def relay_review_cmd(socket_path, pending_only) -> None:
+    """Carry one operator-console request to the keeper (forced command).
+
+    For the console on another host (scitex.ai). The review login's key
+    forces this command, e.g.
+
+      restrict,from="203.0.113.9",command="... relay-review --socket S" ssh-ed25519 ...
+
+    and the login is listed in secret_grants.review_users. Only listing
+    pending requests, approving one with the operator's authenticator code
+    and refusing one pass; the approval itself needs that code, so the key
+    alone approves nothing. It can refuse, which needs no code.
+
+    A program that only has to notice that a request waits (a notifier) gets
+    its own key with --pending-only in the forced command: it receives the
+    ids of the pending requests and can do nothing else.
+
+    \b
+    Example:
+      $ echo '{"v": 2, "op": "review.pending", "agent": "operator-1"}' | scitex-security secret relay-review --socket PATH
+    """
+    from ._grant_client import relay_review
+
+    try:
+        path = socket_path or GrantSettings.load().socket
+        if path is None:
+            raise SecretError("no socket: pass --socket PATH", code=2)
+        relay_review(path, sys.stdin.buffer, sys.stdout.buffer, pending_only)
+    except (SecretError, ConfigError, OSError) as exc:
+        message = exc.message if isinstance(exc, SecretError) else str(exc)
+        sys.stdout.write(json.dumps({"ok": False, "error": message}) + "\n")
+        sys.stdout.flush()
+        sys.exit(1)
+
+
 def register(group: click.Group) -> None:
     group.add_command(enroll_totp_cmd)
     group.add_command(relay_cmd)
+    group.add_command(relay_review_cmd)
 
 
 __all__ = ["register"]
