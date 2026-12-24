@@ -107,4 +107,6 @@ library_dirs = ["src", "tests", "apps", "config", "docs", "examples"]
 # §6a: names owned by other programs, read here but not ours to rename.
 #   COLUMNS    POSIX terminal width (secret list)
 #   GNUPGHOME  GnuPG's own keyring location (secret store, grant keeper)
-env_allowlist = ["COLUMNS", "GNUPGHOME"]
+#   PW_DIR, PW_GPG  the password store's documented settings, shared with the
+#                   shell loader that reads the same store
+env_allowlist = ["COLUMNS", "GNUPGHOME", "PW_DIR", "PW_GPG"]
