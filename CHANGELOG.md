@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `scitex_security.password`: random passwords from the standard-library `secrets` module, at least one character from every enabled class, uniform over the allowed characters (whole candidates are redrawn, so no class bias). `generate(length, count, classes, allowed_symbols, avoid_lookalikes)` checks a request against the rules and returns the passwords with `entropy_bits`; `rules()` is the rule set (alphabets, defaults, limits); `snippets()` is the standalone Python and JavaScript reference code as text. `scitex-security password make` and `password show-rules` are the command line. Taken from the SciTeX Hub, so that there is one source; the Hub still has its own copy.
+
 ### Fixed
 
 - Key-injecting HTTP proxy: an upstream whose first address refuses the connection (often IPv6)
