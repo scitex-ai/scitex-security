@@ -1,11 +1,11 @@
 ---
 description: |
-  [TOPIC] Credentials: audit (status, check) and rotation (approve, rotate)
-  [DETAILS] `scitex-security credentials`: status = store vs signed manifest vs committed copy by hash; check = login-only test (IMAP LOGIN/LOGOUT, SMTP AUTH/QUIT) printing OK/AUTH-FAIL; approve = sign a hash replacement for an already-encrypted payload and install it fleet-wide; rotate = type a new value for a shell payload; migrate-layout = plan for $SCITEX_SECURITY_HOME/{store,runtime}.
+  [TOPIC] Credentials: audit (status, check) and changes (add, approve, put, remove, rotate, install-bundle)
+  [DETAILS] `scitex-security credentials`: status = store vs signed manifest vs committed copy by hash; check = login-only test (IMAP LOGIN/LOGOUT, SMTP AUTH/QUIT) printing OK/AUTH-FAIL; approve = sign a hash replacement for an already-encrypted payload and install it fleet-wide; add = the same for a NEW payload, always with the word typed on a terminal; put = a new value from stdin; remove = drop entries; install-bundle = send a kept signed bundle to the hosts that miss it; rotate = type a new value for a shell payload; migrate-layout = plan for $SCITEX_SECURITY_HOME/{store,runtime}.
 tags: [scitex-security-credentials]
 ---
 
-# Credentials: audit and rotation
+# Credentials: audit and changes
 
 A signed, encrypted credential store: ciphertext files (`*.gpg`) per
 machine, and a root-owned trust directory holding a manifest that maps
@@ -18,9 +18,10 @@ ciphertext. These commands audit that store and change it safely.
 | `credentials status [NAMES] [--hosts] [--json]` | store copy vs installed manifest vs committed copy, by hash | no |
 | `credentials check PAYLOAD [--protocol imap\|smtp\|both] [--value-stdin]` | log in and out with the stored value: `OK` / `AUTH-FAIL` | no (nothing sent) |
 | `credentials approve PAYLOAD --ciphertext F --sha256 H [--dry-run] [--yes]` | approve an already-encrypted value fleet-wide | trust manifest on every host |
-| `credentials add PAYLOAD --ciphertext F --sha256 H [--kind K] [--dry-run]` | add a NEW already-encrypted payload: one new entry + generation bump; typed `install` always (no `--yes`); controller only | trust manifest on every host |
+| `credentials add PAYLOAD --ciphertext F --sha256 H [--kind K] [--dry-run]` | add a NEW already-encrypted payload: one new entry + generation bump; `install` typed on a terminal always (no `--yes`, no pipe); controller only | trust manifest on every host |
 | `credentials put PAYLOAD --value-stdin [--dry-run] [--yes]` | encrypt a new value from stdin to the fleet and approve it | trust manifest on every host |
 | `credentials remove PAYLOAD... [--dry-run] [--yes]` | drop entries from the signed manifest (provider accounts untouched) | trust manifest on every host |
+| `credentials install-bundle DIR [--dry-run] [--yes]` | after a failed host: send the kept, already signed bundle to the hosts that miss it | trust manifest on those hosts |
 | `credentials rotate PAYLOAD VARS [--dry-run]` | type a new value for a shell payload (`rotate-credential`) | payload + manifest + dotfiles PR |
 | `credentials tidy-history [--dry-run]` | move legacy `*.prev-*` trust backups into `history/legacy-<tag>/` on every host, then re-verify | trust dir layout only |
 | `credentials migrate-layout --dry-run` | plan the move to `$SCITEX_SECURITY_HOME/{store,runtime}` | no |
@@ -58,9 +59,55 @@ reference payload's; a clean decrypt to one line (plaintext discarded);
 the entry's kind is approvable (default `email_value`; never
 `shell_config`); the candidate differs from the installed manifest only in
 that hash plus a new `generation`. Each host re-checks the same rule,
-backs up its manifest into `history/<previous generation>/`, installs, and rolls back if the reference payload
-stops verifying. Decisions (typed `install` or `--yes`) go to a 0600 log
-with names and hashes only. Then commit the ciphertext in a PR.
+backs up its manifest into `history/<previous generation>/`, installs, and
+rolls back if the new or the reference payload does not verify. Decisions
+(typed `install` or `--yes`) go to a 0600 log with names and hashes only.
+Then commit the ciphertext in a PR.
+
+The word is read from the terminal (`/dev/tty`), never from stdin: without
+a terminal use `--yes`, which is logged as `--yes`. The installed manifest
+is the base of every change, so its signature by the pinned issuer is
+checked first.
+
+## Add (a new payload)
+
+For a new consumer: `approve` and `put` only change existing entries.
+
+```bash
+scitex-security credentials add backup-repo.gpg \
+    --ciphertext ./backup-repo.gpg --sha256 <64 hex> --dry-run
+scitex-security credentials add backup-repo.gpg \
+    --ciphertext ./backup-repo.gpg --sha256 <64 hex>      # type: install
+```
+
+The checks of `approve`, and in addition:
+
+- a plain `*.gpg` name that is not in the manifest, in upper or lower
+  case, and is not a shell payload name (`bash-config-<24 hex>.gpg`);
+- `--kind` is one of `approvable_kinds` (default `secret_value`), so that
+  `approve` and `remove` work on the entry later;
+- exactly one new entry plus a new `generation`, re-checked by each host;
+- a host with a different file or an override of that name refuses;
+- `install` must be typed on a terminal. There is no `--yes`, and piped
+  input is refused.
+
+## When a host fails
+
+The controller is installed first; if it fails, no other host is tried. A
+failed host goes back to its previous manifest and signature. The command
+exits 1, lists which manifest each host has, keeps the signed bundle and
+prints the command that finishes the work:
+
+```bash
+scitex-security credentials install-bundle <bundle directory> --dry-run   # who misses it
+scitex-security credentials install-bundle <bundle directory>
+```
+
+It sends the same manifest and signature; nothing is signed again. Only a
+host with the manifest the bundle was built on, or with an interrupted
+install of it, is written to, so it can be repeated until it exits 0. When
+several bundles were missed, send them in the order they were made.
+`--yes` is refused for a bundle with a new entry (`add`, `rotate`).
 
 ## Configuration
 
@@ -68,9 +115,16 @@ Section `rotate_credential` of the config chain (`--config`,
 `$SCITEX_SECURITY_CONFIG`, `<project>/.scitex/security/config.yaml`,
 `$SCITEX_SECURITY_HOME/config.yaml`): `controller`, `hosts`,
 `issuer_fingerprint`, `github.dotfiles_repo` (required), plus
-`reference_payload` (required for approve), `approvable_kinds`,
+`reference_payload` (required for add, approve, put, remove,
+install-bundle and tidy-history), `approvable_kinds` (default
+`[email_value, secret_value]`; a configured list replaces it),
 `decision_log`, `payload_dir`, `trust_dir`, `verifier`. Section
 `credentials_check`: `imap_host`, `imap_port`, `smtp_host`, `smtp_port`.
+
+Commands that sign or install refuse a **project** config that sets
+`issuer_fingerprint`, `trust_dir`, `signing_home`, `verifier`, `gpgv` or
+`python`: keep them in the user's file, or name the file with `--config`
+or `$SCITEX_SECURITY_CONFIG`.
 
 ## Layout
 

@@ -22,6 +22,16 @@ scitex-security --help
 | `scitex-security redact SOURCE` | Mask secrets in a file or `-` (stdin) (gitleaks + exact credential env values) |
 | `scitex-security redact - --hook claude-post-tool-use` | Claude Code PostToolUse hook: emit `updatedToolOutput` |
 | `scitex-security rotate-credential PAYLOAD VARS [--dry-run]` | Operator-run rotation inside a signed encrypted payload |
+| `scitex-security credentials status [NAMES] [--hosts] [--json]` | Store copy vs signed manifest vs committed copy, by hash |
+| `scitex-security credentials check PAYLOAD [--protocol imap\|smtp\|both] [--value-stdin]` | Login-only test of a stored mailbox credential |
+| `scitex-security credentials add PAYLOAD --ciphertext F --sha256 H [--kind K] [--dry-run]` | Add a NEW encrypted payload to the signed manifest (`install` typed on a terminal, always) |
+| `scitex-security credentials approve PAYLOAD --ciphertext F --sha256 H [--dry-run] [--yes]` | Approve a new ciphertext of an existing payload fleet-wide |
+| `scitex-security credentials put PAYLOAD --value-stdin [--dry-run] [--yes]` | Encrypt a new value from stdin and approve it |
+| `scitex-security credentials remove PAYLOAD... [--dry-run] [--yes]` | Drop entries from the signed manifest |
+| `scitex-security credentials install-bundle DIR [--dry-run] [--yes]` | Send a kept signed bundle to the hosts that miss it |
+| `scitex-security credentials rotate PAYLOAD VARS [--dry-run]` | Same as `rotate-credential` |
+| `scitex-security credentials tidy-history [--dry-run]` | Move legacy trust backups into `history/` on every host |
+| `scitex-security credentials migrate-layout --dry-run [--json]` | Plan the move to `$SCITEX_SECURITY_HOME/{store,runtime}` |
 | `scitex-security secret encrypt -t NAME.gpg [-f FILE]` | Store a secret (stdin / 0600 file / hidden prompt) for every recipient host |
 | `scitex-security secret decrypt -t TARGET [-y] [-o FILE \| --force-tty]` | Print the secret byte-exact (stdout) or write a fresh 0600 file |
 | `scitex-security secret list [PATTERN] [-a]` | List store targets (stderr) |
