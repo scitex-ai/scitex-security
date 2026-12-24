@@ -12,9 +12,12 @@ import json
 
 import pytest
 from _helpers import raised
-from _stub_hosts import NAME, REF, StubFleet, environ
+from _stub_hosts import NAME, OWNER, REF, StubFleet, environ, sha
 
+from scitex_security._rotate._bundle import write_bundle
 from scitex_security._rotate._common import Abort
+from scitex_security._rotate._install import install_all
+from scitex_security._rotate._logic import manifest_plus_one
 from scitex_security.credentials import install_bundle, remove_payloads
 
 
@@ -73,6 +76,49 @@ def test_approve_also_returns_to_the_previous_pair(hosts):
     rc = hosts.approve()
     # Assert
     assert (rc, hosts.pair("ctl") == hosts.base) == (1, True)
+
+
+def _rotate_install(hosts):
+    """The last steps of rotate-credential: one more entry, same generation."""
+    from conftest import dummy_sign, encrypt
+
+    cipher = encrypt(hosts.keys, "host", b"export A=1\n")
+    manifest = manifest_plus_one(json.loads(hosts.base[0]), OWNER, NAME, sha(cipher))
+    work = hosts.root / "ctl/runtime/rotate-1"
+    work.mkdir(parents=True)
+    (work / NAME).write_bytes(cipher)
+    bundle = write_bundle(
+        hosts.cfg,
+        work,
+        mode="add",
+        name=NAME,
+        old_name=OWNER,
+        reference=OWNER,
+        base=hosts.base[0],
+        manifest=manifest,
+        sig=dummy_sign(hosts.keys)(hosts.cfg, work, manifest),
+    )
+    return install_all(hosts.cfg, work, work.name, bundle.files)
+
+
+def test_a_rotated_payload_installs_on_every_host(hosts):
+    # Arrange
+    wanted = {"ctl": "PASS", "worker": "PASS"}
+    # Act
+    results = _rotate_install(hosts)
+    # Assert
+    assert (results, hosts.pair("ctl") == hosts.pair("worker")) == (wanted, True)
+
+
+def test_a_missed_rotated_payload_can_be_sent_again(hosts):
+    # Arrange
+    hosts.set("worker", "refuse", NAME)
+    _rotate_install(hosts)
+    hosts.clear("worker", "refuse")
+    # Act
+    rc = _finish(hosts)
+    # Assert
+    assert (rc, hosts.pair("ctl") == hosts.pair("worker")) == (0, True)
 
 
 def test_a_failed_host_leaves_no_staged_files(hosts):
