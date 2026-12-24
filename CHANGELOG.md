@@ -9,6 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Key-injecting HTTP proxy: an upstream whose first address refuses the connection (often IPv6)
+  is reached at its next one; the request failed before. As before, the name is resolved once and
+  refused when any of its addresses is not allowed, and a failing certificate ends the request.
 - `domains watch`: a `new-cert` event now needs a certificate issued no
   earlier than 7 days before the previous run. crt.sh sometimes answers an
   exact-name query with an empty list and returns months-old certificates

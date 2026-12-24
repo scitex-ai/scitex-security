@@ -23,8 +23,9 @@ DNS rebinding, internal targets     resolved ONCE, within the deadline; every
                                     address must be public (and not NAT64,
                                     6to4, Teredo, IPv4-compatible or
                                     site-local) unless in
-                                    ``upstream_private_ok``; the connection
-                                    is made to the checked address
+                                    ``upstream_private_ok``; only checked
+                                    addresses are tried, the next one only
+                                    while no connection came up
 TLS                                 certificate and host name verified; no
                                     fallback; TLS 1.2 or newer
 redirects                           never followed
@@ -193,15 +194,15 @@ def _resolve_within(resolve, host: str, port: int, seconds: float):
     return box["infos"]
 
 
-def pin_address(
+def pin_addresses(
     host: str,
     port: int,
     private_ok: Iterable[str] = (),
     resolve: Resolver = None,
     timeout: float = 10.0,
-) -> str:
+) -> Tuple[str, ...]:
     """Resolve ``host`` once, within ``timeout`` seconds, and return the
-    address to connect to. Refused when ANY address is internal (loopback,
+    addresses to connect to, in the resolver's order. Refused when ANY address is internal (loopback,
     private, link-local, reserved, or a global-looking prefix that maps to
     one) unless it is inside ``private_ok``."""
     infos = _resolve_within(resolve or socket.getaddrinfo, host, port, timeout)
@@ -216,22 +217,44 @@ def pin_address(
                 f"{host} resolves to a non-public address; refusing to send "
                 "the credential there"
             )
-        addrs.append(str(ip))
+        if str(ip) not in addrs:
+            addrs.append(str(ip))
     if not addrs:
         raise SecretError(f"cannot resolve {host}")
-    return addrs[0]
+    return tuple(addrs)
 
 
 class _PinnedHTTPS(http.client.HTTPSConnection):
-    """HTTPS to ``host`` at the already checked ``address``: no second DNS
-    lookup, the certificate is verified for ``host``."""
+    """HTTPS to ``host`` at one of the already checked ``addresses``: no
+    second DNS lookup, the certificate is verified for ``host``.
 
-    def __init__(self, host, port, address, context, timeout):
+    The next address is tried only when no TCP connection came up. Once one
+    is up there is no other try: a failing certificate ends the request."""
+
+    def __init__(self, host, port, addresses, context, timeout):
         super().__init__(host, port, timeout=timeout, context=context)
-        self._address = address
+        self._addresses = addresses
+
+    def _reach(self) -> socket.socket:
+        """A TCP connection to the first address that answers. All tries
+        together take at most ``timeout``; a silent one gets its share."""
+        end = time.monotonic() + self.timeout
+        failure: OSError = TimeoutError("no address answered in time")
+        for tried, address in enumerate(self._addresses):
+            share = (end - time.monotonic()) / (len(self._addresses) - tried)
+            if share <= 0:
+                break
+            try:
+                raw = socket.create_connection((address, self.port), share)
+            except OSError as exc:
+                failure = exc
+                continue
+            raw.settimeout(self.timeout)
+            return raw
+        raise failure
 
     def connect(self):
-        raw = socket.create_connection((self._address, self.port), self.timeout)
+        raw = self._reach()
         try:
             self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
         except BaseException:
@@ -322,7 +345,7 @@ def forward(
     deadline = time.monotonic() + limits.timeout_s
     value = credential_value(use, token)
     forms = echo_forms(token, value)
-    address = pin_address(
+    addresses = pin_addresses(
         use.host, use.port, limits.private_ok, resolve, timeout=limits.timeout_s
     )
     left = max(0.1, deadline - time.monotonic())
@@ -330,7 +353,7 @@ def forward(
     conn = _PinnedHTTPS(
         use.host,
         use.port,
-        address,
+        addresses,
         tls_context(limits.ca_file),
         timeout=min(10.0, left),
     )
@@ -403,7 +426,7 @@ __all__ = [
     "credential_value",
     "echo_forms",
     "forward",
-    "pin_address",
+    "pin_addresses",
     "tls_context",
     "token_of",
 ]
