@@ -1,8 +1,8 @@
 ---
 name: scitex-security
 description: |
-  [WHAT] GitHub security-alert utilities (Dependabot, secret scanning, code scanning), a bandit/shellcheck/pip-audit sweep, a look-alike (typosquat / IDN homograph) domain watch, secret redaction of agent tool output (gitleaks + exact env values), operator-run credential rotation for signed encrypted payloads, and the GPG password store (`scitex-security secret encrypt|decrypt|list|list-recipients`).
-  [WHEN] Checking open security alerts on GitHub repos, sweeping a repo, watching for impersonation domains of a domain you own, masking secrets in text or agent hook output (`scitex-security redact`), or rotating a credential inside a signed payload (`scitex-security rotate-credential`).
+  [WHAT] GitHub security-alert utilities (Dependabot, secret scanning, code scanning), a bandit/shellcheck/pip-audit sweep, a look-alike (typosquat / IDN homograph) domain watch, secret redaction of agent tool output (gitleaks + exact env values), operator-run credential rotation for signed encrypted payloads, the GPG password store (`scitex-security secret encrypt|decrypt|list|list-recipients`), and a read-only host check (`scitex-security host check`).
+  [WHEN] Asking whether a machine runs its repaired kernel, needs a restart or has security updates waiting, checking open security alerts on GitHub repos, sweeping a repo, watching for impersonation domains of a domain you own, masking secrets in text or agent hook output (`scitex-security redact`), or rotating a credential inside a signed payload (`scitex-security rotate-credential`).
   [HOW] `from scitex_security import check_github_alerts` or `scitex-security --help`.
 primary_interface: python
 interfaces:
@@ -47,6 +47,7 @@ signatures.
 - [15_grant-wait.md](15_grant-wait.md) — waiting for an answer: `secret grant-wait`, `request --wait`, exit codes
 - [16_secret-exec.md](16_secret-exec.md) — THE way to use a borrowed secret: `secret exec NAME -- CMD`, the GitHub recipe, fail-loud refusals, `keeper configure`
 - [17_password-generator.md](17_password-generator.md) — `password make|show-rules` and `scitex_security.password`: random passwords from `secrets`, classes, limits, entropy
+- [18_host-check.md](18_host-check.md) — `host check`: does this Ubuntu/Debian machine run its repaired kernel, is a restart due, which security updates wait
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables

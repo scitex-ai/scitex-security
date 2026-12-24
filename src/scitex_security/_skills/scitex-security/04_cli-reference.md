@@ -16,6 +16,7 @@ scitex-security --help
 | `scitex-security check <repo>` | Check Dependabot / CodeQL / secret-scanning alerts |
 | `scitex-security check <repo> --save` | Save report to `~/.scitex/security/runtime/` |
 | `scitex-security show-latest` | Print most recent saved report |
+| `scitex-security host check [--json]` | This Ubuntu/Debian machine, read only: repaired kernel running or only installed, restart due, security updates waiting; exit 0 good, 1 something to do, 2 not determined |
 | `scitex-security domains list-candidates <domain>` | List generated look-alike names (offline) |
 | `scitex-security domains watch <domain>...` | Probe look-alikes; report; exit 1 on new events |
 | `scitex-security domains watch <domain>... --notify` | Also mail new events (scitex-notification `ops` profile) |

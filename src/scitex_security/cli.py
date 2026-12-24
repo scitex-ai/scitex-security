@@ -13,6 +13,7 @@ Subcommands follow the verb-noun convention (general/03_interface_02_cli):
     scitex-security credentials ...         # status / check / approve / rotate / migrate-layout
     scitex-security secret ...              # encrypt / decrypt / list / recipients (password store)
     scitex-security keeper ...              # status / list / add / grants / allow (on the keeper host)
+    scitex-security host check              # Repaired kernel running? Restart due? Updates waiting?
     scitex-security list-python-apis        # Introspect public Python API
     scitex-security mcp list-tools          # Introspect MCP tool surface (none)
 """
@@ -442,6 +443,10 @@ main.add_command(_password_group, name="password")
 from .keeper._cli import keeper_group as _keeper_group  # noqa: E402
 
 main.add_command(_keeper_group, name="keeper")
+
+from .host._cli import host_group as _host_group  # noqa: E402
+
+main.add_command(_host_group, name="host")
 
 
 # Wire canonical install-shell-completion + print-shell-completion (§1a).
