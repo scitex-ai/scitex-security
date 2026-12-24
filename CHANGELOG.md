@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-25
+
 ### Added
 
 - `host check [--json]` and `scitex_security.host.check_host()`: is this machine running its repaired kernel, or is it only installed? Also: restart due and since when, waiting security updates and the age of the package lists, automatic updates, end of support, and kernel modules forbidden in `/etc/modprobe.d` that are loaded all the same. Reads only, without root or network, on Ubuntu and Debian. Exit 0 good, 1 something to do, 2 could not be determined; an unknown is never reported as good.
