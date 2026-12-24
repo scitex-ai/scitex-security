@@ -196,14 +196,14 @@ def test_a_source_address_restriction_is_enforced_by_sshd(ge, ca, start_sshd):
 def test_an_expired_certificate_is_refused_by_sshd_itself(ge, ca, start_sshd):
     # Arrange
     engine, channel, _, private, ca_public = ca
-    _restore(ge, engine, private, validity="2s")
+    _restore(ge, engine, private, validity="10s")
     sshd = start_sshd(ca_public, [PRINCIPAL])
     approve(engine, channel, NAME)
     key, public = _throwaway(ge)
     certificate = _certify(engine, public)["certificate"]
     # Act
     fresh = _login(ge, sshd, key, certificate)
-    time.sleep(3)
+    time.sleep(11)
     stale = _login(ge, sshd, key, certificate)
     # Assert
     assert (fresh.returncode, stale.returncode) == (0, 255)

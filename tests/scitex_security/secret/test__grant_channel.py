@@ -64,14 +64,17 @@ def test_the_question_passes_the_real_notice_template_with_the_longest_reason():
     # Act
     subject, body = stxn.render_template("notice", notice_data(ASK))
     # Assert
+    # scitex-notification owns the form of the prefix; the rest is ours.
     assert (
-        subject,
+        subject.endswith(
+            "agent-a] NEEDS-YOU: secret tmp-token for agent-a, 30m?",
+        ),
         'A) approve: reply "OK ABCD-EFGH"' in body,
         "-> recommend: B" in body,
         "reason given by the agent: " + "r" * 160 in body,
         "g-20260101000000-0a0b0c0d" in body,
     ) == (
-        "[SciTeX][agent-a] NEEDS-YOU: secret tmp-token for agent-a, 30m?",
+        True,
         True,
         True,
         True,
@@ -262,6 +265,7 @@ def test_the_first_line_says_truthfully_whether_the_value_is_released(
     ask = replace(ASK, use=use, releasable=releasable)
     # Act
     notice = notice_data(ask)["questions"][0]["text"]
-    mail = compose(ask, "en")[1].splitlines()[1]
-    # Assert
-    assert (notice.startswith(first), mail.startswith("1. " + first)) == (True, True)
+    mail = compose(ask, "en")[1].splitlines()[0]
+    # Assert: the short mail says the same with its own words.
+    said = "USE ONLY:" if first == "USE ONLY:" else "RELEASE:"
+    assert (notice.startswith(first), mail.startswith(said)) == (True, True)

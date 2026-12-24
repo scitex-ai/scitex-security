@@ -45,6 +45,7 @@ signatures.
 - [13_agent-blind-ssh.md](13_agent-blind-ssh.md) — agent-blind SSH: storing a CA (`ssh_cert`: principals, validity, force_command), target sshd setup, revocation list (`secret fetch-ssh-krl`)
 - [14_grant-history.md](14_grant-history.md) — verified audit history export for operators
 - [15_grant-wait.md](15_grant-wait.md) — waiting for an answer: `secret grant-wait`, `request --wait`, exit codes
+- [16_secret-exec.md](16_secret-exec.md) — THE way to use a borrowed secret: `secret exec NAME -- CMD`, the GitHub recipe, fail-loud refusals, `keeper configure`
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables

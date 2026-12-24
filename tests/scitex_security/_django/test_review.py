@@ -99,7 +99,7 @@ def _exercise_review():
         django.setup()
         from django.contrib.auth import get_user_model
         from django.core.management import call_command
-        from django.test import Client
+        from django.test import Client, override_settings
         from django.urls import include, path
 
         sys.modules[__name__].urlpatterns = [
@@ -121,11 +121,9 @@ def _exercise_review():
                 response.status_code == 200
                 and b"Review this test operation" in response.content
             )
-            proof = {
-                "grant_id": grant.id,
-                "request_code": channel.asked[-1].code,
-                "totp": app_code(clock),
-            }
+            assert b'name="totp"' in response.content
+            assert b"request_code" not in response.content
+            proof = {"grant_id": grant.id, "totp": app_code(clock)}
             assert client.post(url, proof).status_code == 403
             token = client.cookies["csrftoken"].value
             response = client.post(url, proof, HTTP_X_CSRFTOKEN=token)
@@ -157,22 +155,66 @@ def _exercise_review():
             assert pending["id"] == api_grant.id
             assert pending.keys().isdisjoint({"request_code", "totp", "value"})
             token = api_client.cookies["csrftoken"].value
-            proof = {
-                "grant_id": api_grant.id,
-                "request_code": channel.asked[-1].code,
-                "totp": app_code(clock),
-            }
+            proof = {"grant_id": api_grant.id, "totp": app_code(clock)}
             assert api_client.post(api, proof).status_code == 403
             response = api_client.post(api, proof, HTTP_X_CSRFTOKEN=token)
             assert response.status_code == 200
-            assert response.json() == {"id": api_grant.id, "state": "approved"}
+            assert response.json() == {
+                "id": api_grant.id,
+                "state": "approved",
+                "reason": "",
+            }
             assert "no-store" in response.headers["Cache-Control"]
             assert api_client.get(api).json() == {"grants": []}
             assert (
                 api_client.post(api, proof, HTTP_X_CSRFTOKEN=token).status_code == 503
             )
+
+            # Refuse with one tap: no authenticator code needed.
+            clock.advance(121)
+            refused = engine.request("tmp-token", "Refuse this one", "2m", CALLER)
+            token = client.cookies["csrftoken"].value
+            response = client.post(
+                url,
+                {"grant_id": refused.id, "decision": "refuse"},
+                HTTP_X_CSRFTOKEN=token,
+            )
+            assert response.status_code == 200 and b"was refused" in response.content
+            assert engine.status(CALLER, include_closed=True)[-1].state == "denied"
+
+            # A keeper on another host: through the real relay-review command.
+            clock.advance(121)
+            remote = engine.request("tmp-token", "Approve via the relay", "2m", CALLER)
+            relay = [
+                sys.executable,
+                "-m",
+                "scitex_security",
+                "secret",
+                "relay-review",
+                "--socket",
+                str(socket_path),
+            ]
+            with override_settings(
+                SCITEX_SECURITY_KEEPER_REVIEW_SOCKET=None,
+                SCITEX_SECURITY_KEEPER_REVIEW_RELAY=relay,
+            ):
+                (pending,) = api_client.get(api).json()["grants"]
+                assert pending["id"] == remote.id
+                token = api_client.cookies["csrftoken"].value
+                response = api_client.post(
+                    api,
+                    {"grant_id": remote.id, "totp": app_code(clock)},
+                    HTTP_X_CSRFTOKEN=token,
+                )
+                assert response.json()["state"] == "approved", response.content
+            with override_settings(
+                SCITEX_SECURITY_KEEPER_REVIEW_RELAY=relay,
+            ):
+                # Both transports at once is a configuration error.
+                assert api_client.get(api).status_code == 503
             print(
-                "Real Django session and CSRF, Unix peer role, two-factor approval, and replay rejection passed"
+                "Real Django session and CSRF, Unix peer role, TOTP-only approval, "
+                "one-tap refusal, relay-review transport and replay rejection passed"
             )
         finally:
             stop.set()
