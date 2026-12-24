@@ -14,6 +14,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   exact-name query with an empty list and returns months-old certificates
   on a later day, which was reported as a new certificate.
 
+### Changed
+
+- CI: the checks (tests, import, audit, docs) run on GitHub's own machines when the organization
+  variable `CI_CHECKS_RUNS_ON` says so. Releases stay on our runners.
+
 ## [0.12.0] - 2026-12-23
 
 ### Added
