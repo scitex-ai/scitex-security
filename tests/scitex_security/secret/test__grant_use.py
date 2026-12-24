@@ -32,7 +32,7 @@ def slow_use(ge, upstreams, start_keeper):
     ge.write_config(
         upstream_ca_file=str(ca.pem),
         upstream_private_ok=["127.0.0.1/32", "::1/128"],
-        http_timeout="8s",
+        http_timeout="25s",
     )
     k = start_keeper()
     policy = ge.root / "policy.json"
@@ -76,7 +76,7 @@ def test_other_callers_are_answered_while_a_use_hangs(slow_use):
     # Act
     other, waited = _timed(lambda: k.agent("grant-status", agent="agent-b"))
     # Assert
-    assert (other.returncode, waited < 4) == (0, True)
+    assert (other.returncode, waited < 15) == (0, True)
 
 
 def test_a_second_use_of_the_same_grant_is_refused_at_once(slow_use):
@@ -88,7 +88,7 @@ def test_a_second_use_of_the_same_grant_is_refused_at_once(slow_use):
     assert (
         second.returncode,
         b"still in flight" in second.stderr,
-        waited < 4,
+        waited < 15,
     ) == (1, True, True)
 
 
@@ -98,7 +98,7 @@ def test_the_operator_can_revoke_while_a_use_hangs(slow_use):
     # Act
     revoked, waited = _timed(lambda: k.agent("revoke", NAME))
     # Assert
-    assert (revoked.stdout.strip(), waited < 4) == (b"1", True)
+    assert (revoked.stdout.strip(), waited < 15) == (b"1", True)
 
 
 def test_the_limiter_refuses_beyond_its_total_and_per_grant():

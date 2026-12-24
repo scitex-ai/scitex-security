@@ -236,6 +236,25 @@ class Upstream:
                     except OSError:
                         pass
                     return None
+                if tail == "/hangup":  # promises 1000 bytes, sends 10, hangs up
+                    self.send_response(200)
+                    self.send_header("Content-Length", "1000")
+                    self.end_headers()
+                    self.wfile.write(b"x" * 10)
+                    self.close_connection = True
+                    return None
+                if tail == "/slowclose":  # no length: the end is the hang-up
+                    self.send_response(200)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    try:
+                        for _ in range(300):
+                            self.wfile.write(b"x")
+                            self.wfile.flush()
+                            time.sleep(0.1)
+                    except OSError:
+                        pass
+                    return None
                 if tail == "/slowheaders":
                     time.sleep(30)
                     return self._send(200, b"late")
@@ -328,6 +347,8 @@ def http_policy(port: int, **changes) -> dict:
             "GET /gzip",
             "GET /slow",
             "GET /slowheaders",
+            "GET /slowclose",
+            "GET /hangup",
             "POST /post",
             "GET /cookie",
             "GET /reflect/*",

@@ -271,6 +271,15 @@ def _read_body(resp, limit: int, deadline: float) -> bytes:
             raise SecretError("the upstream was too slow")
         block = resp.read1(65536)
         if not block:
+            # The deadline watchdog ends the read as an ordinary end of file,
+            # and read1 does not complain about missing bytes: without these
+            # two checks a partial body would pass for the whole one.
+            if time.monotonic() >= deadline:
+                raise SecretError("the upstream was too slow")
+            if resp.length:
+                raise SecretError(
+                    "the upstream connection ended before the whole response arrived"
+                )
             return b"".join(chunks)
         size += len(block)
         if size > limit:

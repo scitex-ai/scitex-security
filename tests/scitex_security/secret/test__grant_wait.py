@@ -186,3 +186,31 @@ def test_the_wait_gives_up_when_the_keeper_stays_unreachable():
         wait_for_grant(
             keeper, "g-1", interval_s=5, clock=keeper.clock, sleep=keeper.sleep
         )
+
+
+def test_the_wait_prints_a_refused_answer_as_soon_as_it_is_noted(capsys):
+    # Arrange
+    note = {"at": "t", "event": "refused", "reason": "totp: wrong or expired"}
+    views = [[], [note], [note]]
+    states = ["pending", "pending", "denied"]
+
+    def op(name, **fields):
+        return {
+            "grants": [
+                {
+                    "id": "g-1",
+                    "name": "tmp-token.gpg",
+                    "state": states.pop(0),
+                    "seconds_left": 60,
+                    "close_reason": "",
+                    "requested_at": "2026-01-01T00:00:00Z",
+                    "notes": views.pop(0),
+                }
+            ]
+        }
+
+    # Act
+    wait_for_grant(op, "g-1", interval_s=0, sleep=lambda s: None)
+    err = capsys.readouterr().err
+    # Assert
+    assert err.count("g-1: refused: totp: wrong or expired") == 1

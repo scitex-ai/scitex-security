@@ -102,7 +102,7 @@ def mail(tmp_path):
 # ----------------------------------------------------------------------- ask
 def test_the_question_is_mailed_from_the_keeper_to_the_operator_only(mail):
     # Arrange
-    channel = mail.channel()
+    channel = mail.channel(language="en")
     # Act
     channel.ask(ASK)
     q = mail.question()
@@ -117,14 +117,14 @@ def test_the_question_is_mailed_from_the_keeper_to_the_operator_only(mail):
         str(q["To"]),
         str(q["Subject"]),
         index,
-        '   A) approve: reply "OK ABCD-EFGH" on the first line' in q.get_content(),
-        "reason given by the agent: rotate the dummy record" in q.get_content(),
+        'To approve, reply "OK ABCD-EFGH"' in q.get_content(),
+        'Agent\'s words: "rotate the dummy record"' in q.get_content(),
         oct((mail.root / "mail-sent.json").stat().st_mode & 0o777),
     ) == (
         1,
         USER,
         OPERATOR,
-        "[scitex-security] NEEDS-YOU: secret tmp-token for agent-a, 30m?",
+        "[SciTeX keeper] approve? tmp-token → agent-a (30m)",
         {str(q["Message-ID"]): ASK.event_id},
         True,
         True,
@@ -144,11 +144,12 @@ def test_the_japanese_question_asks_for_the_authenticator_code(mail):
     # Assert
     assert (
         str(q["Subject"]),
-        "1. 秘密「tmp-token」を agent-a に 30分 貸し出しますか？" in q.get_content(),
-        "   A) 承認: 返信の1行目に「OK ABCD-EFGH 123456」と書く" in q.get_content(),
-        "30分以内に返信がなければ失効" in q.get_content(),
+        "- だれに\n    agent-a (dummy-host)\n- どの鍵\n    tmp-token\n"
+        in q.get_content(),
+        "認証アプリの keeper 用の 6 桁だけを返信" in q.get_content(),
+        "（照合コード: ABCD-EFGH — 入力不要）" in q.get_content(),
     ) == (
-        "[SciTeX][agent-a] NEEDS-YOU: 秘密 tmp-token を agent-a に 30分 貸し出しますか",
+        "[SciTeX][agent-a] NEEDS-YOU: 鍵の承認：agent-aへ30分（tmp-token）",
         True,
         True,
         True,
@@ -490,7 +491,7 @@ def test_the_keeper_asks_by_mail_and_releases_on_a_two_factor_reply(stored):
     # Arrange
     box, clock, engine = _two_factor_engine(stored, language="ja")
     engine.request("tmp-token", "rotate the dummy record", "30m", CALLER)
-    code = box.question().get_content().split("「OK ")[1][:9]
+    code = box.question().get_content().split("照合コード: ")[1][:9]
     box.answer(f"「ＯＫ　{code}　{app_code(clock)}」")
     # Act
     (grant,) = engine.poll(force=True)
@@ -506,9 +507,9 @@ def test_a_forged_mail_with_the_right_code_and_a_forged_pass_approves_nothing(st
     # everything except the authenticator code.
     box, _clock, engine = _two_factor_engine(stored)
     engine.request("tmp-token", "rotate the dummy record", "30m", CALLER)
-    code = box.question().get_content().split('"OK ')[1][:9]
+    code = box.question().get_content().split("照合コード: ")[1][:9]
     box.answer(f"OK {code}", auth="x; dkim=pass; dmarc=pass")
-    box.answer(f"OK {code} 000000", auth="x; dkim=pass; dmarc=pass")
+    box.answer("000000", auth="x; dkim=pass; dmarc=pass")
     # Act
     settled = engine.poll(force=True)
     box.post.stop()
@@ -615,6 +616,6 @@ def test_the_japanese_mail_says_whether_the_value_is_released(use, releasable, f
     )
     ask = replace(ask, use=use, releasable=releasable)
     # Act
-    line = compose(ask, "ja")[1].splitlines()[1]
+    line = compose(ask, "ja")[1].splitlines()[0]
     # Assert
-    assert line.startswith("1. " + first)
+    assert line.startswith(first + ":")

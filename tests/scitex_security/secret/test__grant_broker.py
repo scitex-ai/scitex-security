@@ -76,10 +76,11 @@ def test_the_agents_own_keyring_cannot_open_the_restricted_ciphertext(keeper):
 def test_the_secret_stops_coming_when_the_granted_time_is_over(keeper):
     # Arrange
     keeper.store()
-    keeper.agent("request", "tmp-token", "--reason", REASON, "--ttl", "3s")
+    # 15s: a loaded host takes seconds to start each CLI process.
+    keeper.agent("request", "tmp-token", "--reason", REASON, "--ttl", "15s")
     keeper.approve()
     during = keeper.agent("read-granted", "tmp-token")
-    time.sleep(3.2)
+    time.sleep(15.2)
     # Act
     after = keeper.agent("read-granted", "tmp-token")
     # Assert

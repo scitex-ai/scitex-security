@@ -68,6 +68,18 @@ def _find(grants: list, target: str) -> Optional[dict]:
     return max(mine, key=lambda g: g["requested_at"] or "") if mine else None
 
 
+def _tell(grant: dict, told: int) -> int:
+    """Print (stderr) what happened to the grant since the last look: a
+    refused answer shows the moment the keeper has read it."""
+    notes = grant.get("notes") or []
+    for n in notes[told:]:
+        line = f"grant {grant['id']}: {n['event']}" + (
+            f": {n['reason']}" if n.get("reason") else ""
+        )
+        (warn if n["event"] in ("refused", "notice-failed") else say)(line)
+    return len(notes)
+
+
 def wait_for_grant(
     op: Callable[..., dict],
     target: str,
@@ -87,6 +99,7 @@ def wait_for_grant(
     start = clock()
     failing_since: Optional[float] = None
     told = ""
+    told_notes = 0
     while True:
         try:
             result = op("status", all=True, everyone=False)
@@ -111,6 +124,7 @@ def wait_for_grant(
                     f"grant-wait: no grant '{target}' among your grants",
                     ["  list them:  scitex-security secret grant-status --all"],
                 )
+            told_notes = _tell(grant, told_notes)
             if grant["state"] != "pending":
                 return grant
             if timeout_s is not None and clock() - start >= timeout_s:
@@ -137,6 +151,9 @@ def finish(grant: dict) -> int:
         say(
             f"grant {grant['id']} for {grant['name']} is {state}: {grant['close_reason']}"
         )
+        if grant.get("last_refusal"):
+            say(f"  last refused answer: {grant['last_refusal']}")
+        say("  ask again:  scitex-security secret exec NAME --reason '...' -- CMD")
     return EXIT_BY_STATE.get(state, 1)
 
 
