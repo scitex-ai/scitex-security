@@ -27,6 +27,7 @@ import tempfile
 from pathlib import Path
 from typing import Iterator, Optional, Sequence, Tuple, Union
 
+from .._config import git_root_above
 from ._common import MAX_SECRET_BYTES, SecretError, bash_quote, err, warn, wipe
 from ._gpg import decrypt_file, run_gpg
 from ._store import candidate_stores, resolve_target
@@ -104,10 +105,7 @@ def shred_hint(out: "str | os.PathLike[str]") -> str:
 
 # ------------------------------------------------------- legacy key import
 def _inside_git_checkout(path: Path) -> Optional[Path]:
-    for parent in [path] + list(path.parents):
-        if (parent / ".git").exists():
-            return parent
-    return None
+    return git_root_above(path)
 
 
 def _key_perms_ok(key_file: Path) -> bool:

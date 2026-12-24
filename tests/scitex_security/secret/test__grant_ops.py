@@ -173,3 +173,82 @@ def test_an_administrator_sees_and_revokes_everything(stored):
     closed = dispatch(engine, "revoke", {"all": True}, CALLER, admin=True)
     # Assert
     assert (len(seen["grants"]), len(closed["grants"]), engine.status()) == (2, 2, [])
+
+
+def test_history_is_operator_only(stored):
+    # Arrange
+    engine = stored.engine(FakeChannel())
+    engine.request("tmp-token", REASON, "30m", HOST_A)
+    # Act
+    message = refusal_text(dispatch, engine, "history", {}, HOST_B)
+    # Assert
+    assert "for the operator, on the keeper host itself" in message
+
+
+def test_history_returns_recent_projection_without_payloads(stored):
+    # Arrange
+    engine = stored.engine(FakeChannel())
+    grant = engine.request("tmp-token", REASON, "30m", HOST_A)
+    with engine.state.locked():
+        engine.state.audit(
+            "used",
+            engine.clock(),
+            grant=grant,
+            caller=HOST_A,
+            op="http.forward",
+            reason=REASON,
+            body="fake request body",
+        )
+
+    # Act
+    history = dispatch(engine, "history", {"limit": 1}, CALLER, admin=True)
+    # Assert
+    assert (
+        history["total"] > 1,
+        [(event["grant"], event["event"], event["op"]) for event in history["events"]],
+        history["events"][0].keys().isdisjoint({"reason", "body", "prev"}),
+    ) == (True, [(grant.id, "used", "http.forward")], True)
+
+
+def test_history_fails_if_the_audit_log_is_modified(stored):
+    # Arrange
+    engine = stored.engine(FakeChannel())
+    engine.request("tmp-token", REASON, "30m", HOST_A)
+    with engine.state.audit_path.open("a") as stream:
+        stream.write("{}\n")
+
+    # Act
+    message = refusal_text(dispatch, engine, "history", {}, CALLER, admin=True)
+    # Assert
+    assert "is broken at record" in message
+
+
+def test_storing_a_retired_name_again_keeps_its_use_policy(stored):
+    # Arrange: a use-only secret is retired, then stored again without a policy
+    from _use_fixtures import store
+
+    engine = stored.engine(FakeChannel())
+    policy = {"http": {"upstream": "https://api.example.org", "allow": ["GET /zones"]}}
+    store(stored, engine, "tmp-api", b"dummy-token-0123456789", policy)
+    dispatch(engine, "retire", {"name": "tmp-api"}, CALLER, admin=True)
+    # Act
+    again = store(stored, engine, "tmp-api", b"dummy-token-9876543210", None)
+    # Assert
+    assert again["release"] == "never"
+
+
+def test_cleaning_up_retired_files_does_not_make_a_name_releasable(stored):
+    # Arrange: retire a use-only secret, then remove everything under .retired/
+    import shutil
+
+    from _use_fixtures import store
+
+    engine = stored.engine(FakeChannel())
+    policy = {"http": {"upstream": "https://api.example.org", "allow": ["GET /zones"]}}
+    store(stored, engine, "tmp-api", b"dummy-token-0123456789", policy)
+    dispatch(engine, "retire", {"name": "tmp-api"}, CALLER, admin=True)
+    shutil.rmtree(stored.store / ".retired")
+    # Act
+    again = store(stored, engine, "tmp-api", b"dummy-token-9876543210", None)
+    # Assert
+    assert again["release"] == "never"

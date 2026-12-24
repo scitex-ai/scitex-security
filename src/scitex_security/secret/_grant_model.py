@@ -71,6 +71,23 @@ CODE_LENGTH = 8
 MAX_BAD_CODES = 3
 #: A grant never outlives this, whatever the config says.
 HARD_MAX_TTL_S = 24 * 3600
+#: Session-friendly defaults (operator's decision, 2026-12-22): one
+#: approval covers a working session, read any number of times. A value
+#: in the keeper's config wins (``scitex-security keeper configure``).
+DEFAULT_TTL_S = 2 * 3600
+DEFAULT_MAX_TTL_S = 8 * 3600
+DEFAULT_REQUESTS_PER_HOUR = 20
+#: How long a pending request waits for the operator by default. Long
+#: enough for an answer from a phone; the authenticator code in that answer
+#: must still be fresh when the keeper reads it (``totp_max_age``).
+DEFAULT_APPROVAL_WINDOW_S = 60 * 60
+#: A pending request never waits longer than this, whatever the config says.
+HARD_MAX_APPROVAL_WINDOW_S = 24 * 3600
+#: After the answer deadline, the keeper reads its channel once more and only
+#: then closes the request. An answer sent just before the deadline (mail
+#: takes seconds to minutes, the channel is read every ``poll_interval``)
+#: still counts; nothing sent this much later can.
+ANSWER_GRACE_S = 120
 REASON_MIN, REASON_MAX = 10, 160
 
 _TTL_RE = re.compile(r"(\d{1,6})([smh])")
@@ -179,6 +196,42 @@ def _globs(value: Any) -> tuple:
     return tuple(str(v) for v in value)
 
 
+def _discoverable(value: Any) -> dict[str, dict[str, str]]:
+    """Validate the operator-published descriptions for exact relay clients."""
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise SecretError(
+            "secret_grants.discoverable must map relay clients to capabilities"
+        )
+    capabilities = {}
+    for client, entries in value.items():
+        if (
+            not isinstance(client, str)
+            or not client
+            or not isinstance(entries, Mapping)
+        ):
+            raise SecretError(
+                "each discoverable relay client must have a name and a mapping"
+            )
+        published = {}
+        for name, description in entries.items():
+            if not isinstance(name, str) or not isinstance(description, str):
+                raise SecretError(
+                    "discoverable capabilities need a name and a description"
+                )
+            if not description.strip() or not description.isprintable():
+                raise SecretError(
+                    "discoverable capability descriptions must be printable lines"
+                )
+            filename = secret_name(name)
+            if filename in published:
+                raise SecretError(f"duplicate discoverable capability {filename!r}")
+            published[filename] = description.strip()
+        capabilities[client] = published
+    return capabilities
+
+
 @dataclass(frozen=True)
 class GrantSettings:
     """Where grants live and what may be asked for.
@@ -193,22 +246,33 @@ class GrantSettings:
     socket: Optional[Path] = None
     allow: tuple = ()
     deny: tuple = ()
-    default_ttl_s: int = 30 * 60
-    max_ttl_s: int = 3600
-    approval_window_s: int = 30 * 60
+    default_ttl_s: int = DEFAULT_TTL_S
+    max_ttl_s: int = DEFAULT_MAX_TTL_S
+    approval_window_s: int = DEFAULT_APPROVAL_WINDOW_S
     max_pending: int = 1  # open questions, keeper-wide
     max_pending_per_client: int = 1
-    max_requests_per_hour: int = 5  # per client
-    max_reads: int = 1  # releases per grant; 0 = until it expires
+    max_requests_per_hour: int = DEFAULT_REQUESTS_PER_HOUR  # per client
+    max_reads: int = 0  # releases per grant; 0 = any number until it expires
     relay_users: tuple = ()  # accounts whose requests come through the relay
     admin_users: tuple = ()  # accounts that may store, retire, revoke all
+    review_users: tuple = ()  # accounts restricted to browser review operations
     recipient_fingerprints: tuple = ()  # pinned keys of the restricted class
     poll_interval_s: int = 20
     channel: str = ""
     channel_options: dict = field(default_factory=dict)
     factors: tuple = ("code", "totp")  # what an answer must prove
     totp_max_age_s: int = 300
+    #: Authenticator window for a code typed on the console page (no mail delay).
+    review_totp_max_age_s: int = 60
     relay: tuple = ()  # command that reaches a keeper on another host
+    # agent-blind use (``_grant_use``), keeper side
+    upstream_ca_file: Optional[Path] = None  # trust only this CA bundle
+    upstream_private_ok: tuple = ()  # CIDRs an HTTP upstream may resolve to
+    http_max_request_bytes: int = 1024 * 1024
+    http_max_response_bytes: int = 4 * 1024 * 1024
+    http_timeout_s: int = 20
+    max_concurrent_uses: int = 4  # uses running at once, keeper-wide
+    discoverable: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @classmethod
     def load(
@@ -239,6 +303,7 @@ class GrantSettings:
                 ) from None
 
         relay = env.get(ENV_RELAY) or sec.get("relay") or ()
+        ca_file = sec.get("upstream_ca_file")
         sock = env.get(ENV_SOCKET) or sec.get("socket")
         options = sec.get("channel_options") or {}
         if not isinstance(options, dict):
@@ -252,15 +317,23 @@ class GrantSettings:
             socket=Path(str(sock)).expanduser() if sock else None,
             allow=_globs(sec.get("allow")),
             deny=_globs(sec.get("deny")),
-            default_ttl_s=parse_ttl(sec.get("default_ttl", "30m")),
-            max_ttl_s=min(parse_ttl(sec.get("max_ttl", "1h")), HARD_MAX_TTL_S),
-            approval_window_s=parse_ttl(sec.get("approval_window", "30m")),
+            default_ttl_s=parse_ttl(sec.get("default_ttl", DEFAULT_TTL_S)),
+            max_ttl_s=min(
+                parse_ttl(sec.get("max_ttl", DEFAULT_MAX_TTL_S)), HARD_MAX_TTL_S
+            ),
+            approval_window_s=min(
+                parse_ttl(sec.get("approval_window", "60m")),
+                HARD_MAX_APPROVAL_WINDOW_S,
+            ),
             max_pending=count("max_pending", 1),
             max_pending_per_client=count("max_pending_per_client", 1),
-            max_requests_per_hour=count("max_requests_per_hour", 5),
-            max_reads=count("max_reads", 1),
+            max_requests_per_hour=count(
+                "max_requests_per_hour", DEFAULT_REQUESTS_PER_HOUR
+            ),
+            max_reads=count("max_reads", 0),
             relay_users=_globs(sec.get("relay_users")),
             admin_users=_globs(sec.get("admin_users")),
+            review_users=_globs(sec.get("review_users")),
             recipient_fingerprints=tuple(
                 f.replace(" ", "").upper()
                 for f in _globs(sec.get("recipient_fingerprints"))
@@ -270,9 +343,17 @@ class GrantSettings:
             channel_options=dict(options),
             factors=_globs(sec.get("factors", ("code", "totp"))),
             totp_max_age_s=parse_ttl(sec.get("totp_max_age", "5m")),
+            review_totp_max_age_s=parse_ttl(sec.get("review_totp_max_age", "60s")),
             relay=tuple(shlex.split(relay))
             if isinstance(relay, str)
             else _globs(relay),
+            upstream_ca_file=Path(str(ca_file)).expanduser() if ca_file else None,
+            upstream_private_ok=_globs(sec.get("upstream_private_ok")),
+            http_max_request_bytes=count("http_max_request_bytes", 1024 * 1024),
+            http_max_response_bytes=count("http_max_response_bytes", 4 * 1024 * 1024),
+            http_timeout_s=parse_ttl(sec.get("http_timeout", "20s")),
+            max_concurrent_uses=count("max_concurrent_uses", 4),
+            discoverable=_discoverable(sec.get("discoverable")),
         )
 
     def requestable(self, name: str) -> bool:
@@ -341,6 +422,30 @@ class Grant:
     reads: int = 0
     client: str = ""
     ciphertext_sha256: str = ""
+    #: SHA-256 of the use policy file at request time ('' = none).
+    policy_sha256: str = ""
+    #: What the operator was told the grant permits (the policy, in words).
+    use: str = ""
+    #: Agent-blind uses made with this grant.
+    uses: int = 0
+    #: Serials of the SSH certificates issued under it (for a revocation list).
+    serials: List[int] = field(default_factory=list)
+    #: Message-ID of the question, kept when the channel binds replies by
+    #: thread (``binds_replies``); a verified reply naming it is tied to
+    #: this grant without the typed code ('' = typed code needed).
+    question_ref: str = ""
+    #: More thread references a reply may name to answer this grant: the
+    #: keeper's own "could not approve" mails (``_grant_reject``).
+    thread_refs: List[str] = field(default_factory=list)
+    #: What happened, oldest first (``{"at", "event", "reason"}``). Kept when
+    #: the grant closes, so a refusal stays visible after a revoke.
+    notes: List[dict] = field(default_factory=list)
+    #: When the operator was last told that his answer did not count.
+    rejected_at: Optional[float] = None
+
+    def note(self, now: float, event: str, reason: str = "") -> None:
+        self.notes.append({"at": iso(now), "event": event, "reason": reason})
+        del self.notes[:-50]
 
     def same_principal(self, caller: Caller) -> bool:
         """Asked through the same transport identity (relay client, or Unix
@@ -376,6 +481,13 @@ class Grant:
             "seconds_left": left,
             "close_reason": self.close_reason,
             "reads": self.reads,
+            "use": self.use,
+            "uses": self.uses,
+            "notes": list(self.notes),
+            "last_refusal": next(
+                (n["reason"] for n in reversed(self.notes) if n["event"] == "refused"),
+                "",
+            ),
         }
 
 

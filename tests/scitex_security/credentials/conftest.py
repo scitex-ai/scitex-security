@@ -54,7 +54,16 @@ def keys(tmp_path_factory):
     host = new_key(base / "host", "Dummy Host <host@example.org>")
     other = new_key(base / "other", "Dummy Other <other@example.org>")
     (base / "issuer.gpg").write_bytes(gpg(base / "issuer", "--export", issuer))
-    return {"base": base, "issuer": issuer, "host": host, "other": other}
+    try:
+        yield {"base": base, "issuer": issuer, "host": host, "other": other}
+    finally:
+        # Each homedir starts its own gpg-agent; do not leave them running.
+        for who in ("issuer", "host", "other"):
+            subprocess.run(
+                ["gpgconf", "--homedir", str(base / who), "--kill", "gpg-agent"],
+                capture_output=True,
+                check=False,
+            )
 
 
 def encrypt(keys, who: str, value: bytes = b"dummy-mailbox-value\n") -> bytes:

@@ -29,7 +29,7 @@ from _grant_fixtures import (  # noqa: F401
 )
 
 from scitex_security.secret._grant_engine import parse_decision
-from scitex_security.secret._grant_model import show_code
+from scitex_security.secret._grant_model import ANSWER_GRACE_S, GrantSettings, show_code
 
 REASON = "rotate the dummy record"
 
@@ -321,13 +321,60 @@ def test_an_unanswered_request_lapses(stored):
     channel, clock = FakeChannel(), FakeClock()
     engine = stored.engine(channel, clock, approval_window_s=600)
     engine.request("tmp-token", REASON, "30m", CALLER)
-    clock.advance(600)
+    clock.advance(600 + ANSWER_GRACE_S)
+    engine.poll(force=True)
     channel.approve(channel.asked[0])
     # Act
     engine.poll(force=True)
     (grant,) = engine.status(CALLER, include_closed=True)
     # Assert
     assert (grant.state, grant.close_reason) == ("expired", "not answered in time")
+
+
+def test_an_answer_read_just_after_the_deadline_still_approves(stored):
+    # Arrange: the answer was in the mailbox before the keeper's next read,
+    # and the next read is after the deadline (mail delay, poll interval).
+    channel, clock = FakeChannel(), FakeClock()
+    engine = stored.engine(channel, clock, approval_window_s=600, poll_interval_s=3600)
+    engine.request("tmp-token", REASON, "30m", CALLER)
+    engine.poll(force=True)  # marks a read now; the next is not due for 1 h
+    channel.approve(channel.asked[0])
+    clock.advance(600 + ANSWER_GRACE_S)
+    # Act: an ordinary (not forced) poll, as the keeper's idle loop makes
+    engine.poll()
+    (grant,) = engine.status(CALLER, include_closed=True)
+    # Assert
+    assert (grant.state, grant.expires_at) == ("approved", clock.now + 30 * 60)
+
+
+def test_a_status_check_alone_does_not_close_a_request_within_the_grace(stored):
+    # Arrange
+    channel, clock = FakeChannel(), FakeClock()
+    engine = stored.engine(channel, clock, approval_window_s=600)
+    engine.request("tmp-token", REASON, "30m", CALLER)
+    clock.advance(600 + ANSWER_GRACE_S - 1)
+    # Act
+    (grant,) = engine.status(CALLER, include_closed=True)
+    # Assert
+    assert grant.state == "pending"
+
+
+def test_a_pending_request_waits_an_hour_by_default(tmp_path):
+    # Arrange
+    config = {"secret_grants": {}}
+    # Act
+    settings = GrantSettings.load(config, environ={"HOME": str(tmp_path)})
+    # Assert
+    assert (settings.approval_window_s, settings.totp_max_age_s) == (3600, 300)
+
+
+def test_the_answer_window_is_capped_at_one_day(tmp_path):
+    # Arrange
+    config = {"secret_grants": {"approval_window": "72h"}}
+    # Act
+    settings = GrantSettings.load(config, environ={"HOME": str(tmp_path)})
+    # Assert
+    assert settings.approval_window_s == 24 * 3600
 
 
 def test_revoke_by_name_closes_an_approved_grant_at_once(approved):

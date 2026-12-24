@@ -2,11 +2,12 @@
 # -*- coding: utf-8 -*-
 # File: src/scitex_security/secret/_grant_keeper_cli.py
 
-"""``scitex-security secret {enroll-totp,relay-grants}``: keeper-side commands.
+"""``scitex-security secret {enroll-totp,relay-grants,relay-review}``: keeper-side commands.
 
 ``enroll-totp`` puts the operator's authenticator app on the keeper;
 ``relay-grants`` is the forced command through which clients on other hosts
-reach the keeper's socket. Both run on the keeper host only.
+reach the keeper's socket; ``relay-review`` the one through which the
+operator console on another host does. All run on the keeper host only.
 """
 
 from __future__ import annotations
@@ -101,7 +102,10 @@ def enroll_totp_cmd(issuer, account, replace, confirm_code, unlock, dry_run) -> 
 
     try:
         settings = GrantSettings.load()
-        if settings.socket is not None or settings.relay:
+        # A keeper's own config names its socket too (serve-grants' default,
+        # keeper-local admin commands); what only a keeper has is an
+        # approval channel. A relay, or a socket with no channel, is a client.
+        if settings.relay or (settings.socket is not None and not settings.channel):
             raise SecretError(
                 "enrol on the keeper itself, as the keeper's account "
                 "(this process is configured as a client)"
@@ -159,14 +163,15 @@ def relay_cmd(socket_path, client, agent) -> None:
 
       restrict,from="203.0.113.7",command="... relay-grants --socket S --client host-a" ssh-ed25519 ...
 
-    Only request, grant-status, read-granted and revoke of the client's own
-    grants pass; storing and retiring secrets stay on the keeper host.
+    Only request, grant-status, read-granted, revoke of the client's own
+    grants and the agent-blind uses (http.forward, ssh.certify) pass;
+    storing and retiring secrets stay on the keeper host.
 
     \b
     Example:
-      $ echo '{"v": 1, "op": "status", "agent": "a"}' | scitex-security secret relay-grants --socket PATH --client host-a
+      $ echo '{"v": 2, "op": "status", "agent": "a"}' | scitex-security secret relay-grants --socket PATH --client host-a
     """
-    from ._grant_broker import relay
+    from ._grant_client import relay
 
     try:
         path = socket_path or GrantSettings.load().socket
@@ -176,6 +181,54 @@ def relay_cmd(socket_path, client, agent) -> None:
     except (SecretError, ConfigError, OSError) as exc:
         # The client reads stdout as protocol: refuse in the protocol too.
         message = exc.message if isinstance(exc, SecretError) else str(exc)
+        notes = [
+            n if isinstance(n, str) else n[1]
+            for n in (exc.notes if isinstance(exc, SecretError) else ())
+        ]
+        sys.stdout.write(
+            json.dumps({"ok": False, "error": message, "notes": notes}) + "\n"
+        )
+        sys.stdout.flush()
+        sys.exit(1)
+
+
+@click.command("relay-review")
+@click.option("--socket", "socket_path", default=None, help="The keeper's socket.")
+@click.option(
+    "--pending-only",
+    is_flag=True,
+    help="Pass only the list of pending requests, and of it only the ids.",
+)
+def relay_review_cmd(socket_path, pending_only) -> None:
+    """Carry one operator-console request to the keeper (forced command).
+
+    For the console on another host (scitex.ai). The review login's key
+    forces this command, e.g.
+
+      restrict,from="203.0.113.9",command="... relay-review --socket S" ssh-ed25519 ...
+
+    and the login is listed in secret_grants.review_users. Only listing
+    pending requests, approving one with the operator's authenticator code
+    and refusing one pass; the approval itself needs that code, so the key
+    alone approves nothing. It can refuse, which needs no code.
+
+    A program that only has to notice that a request waits (a notifier) gets
+    its own key with --pending-only in the forced command: it receives the
+    ids of the pending requests and can do nothing else.
+
+    \b
+    Example:
+      $ echo '{"v": 2, "op": "review.pending", "agent": "operator-1"}' | scitex-security secret relay-review --socket PATH
+    """
+    from ._grant_client import relay_review
+
+    try:
+        path = socket_path or GrantSettings.load().socket
+        if path is None:
+            raise SecretError("no socket: pass --socket PATH", code=2)
+        relay_review(path, sys.stdin.buffer, sys.stdout.buffer, pending_only)
+    except (SecretError, ConfigError, OSError) as exc:
+        message = exc.message if isinstance(exc, SecretError) else str(exc)
         sys.stdout.write(json.dumps({"ok": False, "error": message}) + "\n")
         sys.stdout.flush()
         sys.exit(1)
@@ -184,6 +237,7 @@ def relay_cmd(socket_path, client, agent) -> None:
 def register(group: click.Group) -> None:
     group.add_command(enroll_totp_cmd)
     group.add_command(relay_cmd)
+    group.add_command(relay_review_cmd)
 
 
 __all__ = ["register"]

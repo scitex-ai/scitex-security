@@ -61,7 +61,7 @@ def test_request_json_shows_the_grant_but_never_the_code(stored):
         grant["reason"],
         code in r.stdout.decode() + r.stderr.decode(),
         code.replace("-", "") in r.stdout.decode() + r.stderr.decode(),
-    ) == ("pending", "30m", REASON, False, False)
+    ) == ("pending", "2h", REASON, False, False)
 
 
 def test_the_whole_flow_works_without_a_keeper_socket(stored):
@@ -209,6 +209,50 @@ def test_serve_grants_dry_run_checks_the_settings_and_exits(ge):
     ) == (0, True, False)
 
 
+def _notice_mail(ge, **extra) -> None:
+    """A mail channel in notice mode (nothing is sent: --dry-run stops first)."""
+    ge.write_config(
+        channel="mail",
+        factors=["code", "totp"],
+        channel_options={
+            "address": "keeper@example.invalid",
+            "operator": "operator@example.invalid",
+            "password_file": str(ge.root / "no-password"),
+            "smtp": {"host": "127.0.0.1", "port": 9, "security": "none"},
+            "imap": {"host": "127.0.0.1", "port": 9, "security": "none"},
+            "approve_url": "https://scitex.example/security/keeper/review/",
+        },
+        **extra,
+    )
+
+
+def test_serve_grants_refuses_a_notice_channel_without_a_console_account(ge):
+    # Arrange
+    _notice_mail(ge)
+    # Act
+    r = ge.cli("serve-grants", "--socket", str(ge.root / "k.sock"), "--dry-run")
+    # Assert
+    assert (
+        r.returncode,
+        "nothing could ever be approved" in r.stderr.decode(),
+        "review_users" in r.stderr.decode(),
+    ) == (2, True, True)
+
+
+def test_serve_grants_accepts_a_notice_channel_with_a_console_account(ge):
+    # Arrange: the review account must exist; this uid stands in for it.
+    import os
+
+    _notice_mail(ge, review_users=[str(os.getuid())])
+    # Act
+    r = ge.cli("serve-grants", "--socket", str(ge.root / "k.sock"), "--dry-run")
+    # Assert: past the check, the dry run fails only at the SMTP login.
+    assert (
+        "nothing could ever be approved" in r.stderr.decode(),
+        "mail channel" in r.stderr.decode(),
+    ) == (False, True)
+
+
 def test_serve_grants_without_a_socket_is_a_usage_error(ge):
     # Arrange
     args = ("serve-grants",)
@@ -267,8 +311,20 @@ def test_enroll_totp_shows_the_secret_once_and_a_code_from_it_confirms(ge):
 
 
 def test_enroll_totp_is_refused_on_a_client(ge):
-    # Arrange
-    env = ge.env(ge.agent_home, socket=ge.root / "k.sock")
+    # Arrange: a client names the keeper's socket and has no approval channel
+    ge.write_config(channel="", socket=str(ge.root / "k.sock"))
+    # Act
+    r = ge.cli("enroll-totp", "--dry-run", env=ge.env(ge.agent_home))
+    # Assert
+    assert (r.returncode, "enrol on the keeper itself" in r.stderr.decode()) == (
+        1,
+        True,
+    )
+
+
+def test_enroll_totp_is_refused_with_a_relay(ge):
+    # Arrange: a relay reaches a keeper elsewhere, even with a channel set
+    env = dict(ge.env(ge.agent_home), SCITEX_SECURITY_GRANTS_RELAY="ssh keeper")
     # Act
     r = ge.cli("enroll-totp", "--dry-run", env=env)
     # Assert
@@ -276,6 +332,15 @@ def test_enroll_totp_is_refused_on_a_client(ge):
         1,
         True,
     )
+
+
+def test_enroll_totp_runs_on_a_keeper_whose_config_names_its_socket(ge):
+    # Arrange: the keeper's own config names its socket and its channel
+    ge.write_config(socket=str(ge.root / "k.sock"))
+    # Act
+    r = ge.cli("enroll-totp", "--dry-run")
+    # Assert
+    assert (r.returncode, "authenticator: absent" in r.stderr.decode()) == (0, True)
 
 
 def test_by_default_a_request_needs_an_enrolled_authenticator(stored):

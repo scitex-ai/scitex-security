@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keeper approvals</title>
+  <style>
+    body { font: 1rem system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 48rem; }
+    section { border-top: 1px solid #bbb; margin-block: 1.5rem; }
+    form { display: inline-block; margin: 1rem 1rem 0 0; }
+    label { display: block; }
+    input, button { font: inherit; padding: .4rem .6rem; }
+    input[name="totp"] { width: 7ch; letter-spacing: .15em; }
+    dt { font-weight: 600; margin-top: .6rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Keeper approvals</h1>
+    {% if decision %}
+      {% if decision == "approved" %}
+        <p role="status">The Keeper approved this request.</p>
+      {% elif decision == "denied" %}
+        <p role="status">The request was refused.{% if reason %} ({{ reason }}){% endif %}</p>
+      {% else %}
+        <p role="status">The request was not approved. Keeper state is {{ decision }}.{% if reason %} Reason: {{ reason }}{% endif %}</p>
+      {% endif %}
+      <p><a href="{% url 'scitex_security_keeper:review' %}">View pending requests</a></p>
+    {% else %}
+      {% for item in requests %}
+      {% with grant=item.grant %}
+        <section>
+          <h2>{{ grant.name }}</h2>
+          <dl>
+            <dt>Requested by</dt><dd>{{ grant.agent }} on {{ grant.host }}</dd>
+            <dt>Agent's words</dt><dd>{{ grant.reason }}</dd>
+            <dt>Permission</dt>
+            <dd>{% if grant.use %}{{ grant.use }}{% else %}Allows access to the credential value{% endif %}</dd>
+            <dt>Requested duration</dt><dd>{{ grant.ttl }}</dd>
+            <dt>Approval time left</dt><dd>{{ grant.seconds_left }} seconds</dd>
+          </dl>
+          <form method="post" autocomplete="off">
+            {% csrf_token %}
+            {{ item.form.as_p }}
+            <button type="submit" name="decision" value="approve">Approve</button>
+          </form>
+          <form method="post">
+            {% csrf_token %}
+            {{ item.refuse.as_p }}
+            <button type="submit" name="decision" value="refuse">Refuse</button>
+          </form>
+        </section>
+      {% endwith %}
+      {% empty %}
+        <p>No requests are waiting for approval.</p>
+      {% endfor %}
+    {% endif %}
+  </main>
+</body>
+</html>

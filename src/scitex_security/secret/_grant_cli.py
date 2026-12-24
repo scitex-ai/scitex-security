@@ -20,9 +20,7 @@ import base64
 import json
 import signal
 import sys
-import tempfile
 import threading
-from pathlib import Path
 from typing import Callable, Optional
 
 import click
@@ -31,6 +29,8 @@ import scitex_logging as _slogging
 from .._config import ConfigError
 from ._common import SecretError, err, report, say, warn
 from ._grant_model import Caller, GrantSettings
+from ._grant_store import store_restricted  # noqa: F401  (re-exported)
+from ._grant_wait import INTERVAL_OPTION, TIMEOUT_OPTION, finish, run_wait, wait_cmd
 
 _STDOUT = _slogging.getPlainConsole(__name__)
 _AGENT_HELP = (
@@ -51,16 +51,21 @@ def keeper(agent: Optional[str] = None) -> Callable[..., dict]:
     settings = GrantSettings.load()
     caller = Caller.from_process(agent)
     if settings.socket is not None:
-        from ._grant_broker import call
+        from ._grant_client import call
 
         return lambda op, **fields: call(
             settings.socket, dict(fields, op=op, agent=caller.agent)
         )
     if settings.relay:
-        from ._grant_broker import call_relay
+        from ._grant_client import call_relay
+        from ._relay_backoff import STATE_FILENAME
 
+        # Beside the grant state of this user (0700), shared by its agents.
+        backoff_file = settings.dir.parent / STATE_FILENAME
         return lambda op, **fields: call_relay(
-            settings.relay, dict(fields, op=op, agent=caller.agent)
+            settings.relay,
+            dict(fields, op=op, agent=caller.agent),
+            backoff_file=backoff_file,
         )
 
     def local(op: str, **fields) -> dict:
@@ -80,56 +85,6 @@ def _warnings(result: dict) -> None:
         warn(line)
 
 
-def store_restricted(
-    target: str,
-    source_file: Optional[str],
-    *,
-    allow_loose_perms: bool = False,
-    replace: bool = False,
-    agent: Optional[str] = None,
-) -> str:
-    """Encrypt to the keeper's key only and hand the ciphertext to the keeper.
-
-    The plaintext is encrypted here, in a private temp dir, to the keys in
-    the restricted recipient directory; only the ciphertext travels.
-    """
-    from ._encrypt import encrypt
-
-    settings = GrantSettings.load()
-    if settings.recipient_fingerprints:
-        from ._gpg import recipients
-
-        found = {
-            r.fingerprint.upper() for r in recipients(directory=settings.recipients)
-        }
-        if found != set(settings.recipient_fingerprints):
-            raise SecretError(
-                f"the keys in {settings.recipients} are not the pinned ones "
-                "(secret_grants.recipient_fingerprints); refusing to encrypt"
-            )
-    op = keeper(agent)
-    with tempfile.TemporaryDirectory(prefix="scitex-restricted.") as tmp:
-        result = encrypt(
-            target,
-            source_file,
-            allow_loose_perms=allow_loose_perms,
-            store=Path(tmp),
-            recipient_dir=settings.recipients,
-        )
-        blob = result.path.read_bytes()
-    stored = op(
-        "put",
-        name=target,
-        ciphertext_b64=base64.b64encode(blob).decode("ascii"),
-        replace=replace,
-    )
-    return (
-        f"stored restricted secret {stored['name']} "
-        f"({result.n_recipients} keeper key(s), opened by the keeper; "
-        "released only through an approved grant)"
-    )
-
-
 # ------------------------------------------------------------------- request
 @click.command("request")
 @click.argument("name")
@@ -139,20 +94,32 @@ def store_restricted(
 @click.option("--ttl", default=None, metavar="30m", help="How long: 90s, 30m, 2h.")
 @click.option("--agent", default=None, help=_AGENT_HELP)
 @click.option("--json", "as_json", is_flag=True, help="Emit the grant as JSON.")
-def request_cmd(name, reason, ttl, agent, as_json) -> None:
+@click.option(
+    "--wait",
+    is_flag=True,
+    help="Then wait for the answer; exit as grant-wait does (0 = approved).",
+)
+@INTERVAL_OPTION
+@TIMEOUT_OPTION
+def request_cmd(name, reason, ttl, agent, as_json, wait, interval, timeout) -> None:
     """Ask the operator for a restricted secret, for a short time.
 
     Opens a pending grant and sends the operator one question with a
     one-time code. stdout carries the grant id; the secret becomes readable
-    only after the operator's verified answer "OK <code>".
+    only after the operator's verified answer "OK <code>". With ``--wait``
+    the command then blocks until the grant is approved (exit 0), denied
+    (3), expired (4), revoked or failed (5), or ``--timeout`` ran out (6).
 
     \b
     Example:
       $ scitex-security secret request dns-admin --reason "rotate the MX record" --ttl 30m
       $ scitex-security secret grant-status
+      $ scitex-security secret request dns-admin --reason "rotate the MX record" --wait \\
+          && scitex-security secret read-granted dns-admin | consumer --token-stdin
     """
     try:
-        result = keeper(agent)("request", name=name, reason=reason, ttl=ttl)
+        op = keeper(agent)
+        result = op("request", name=name, reason=reason, ttl=ttl)
         where = GrantSettings.load()
         if where.socket is None and not where.relay:
             warn(
@@ -165,14 +132,43 @@ def request_cmd(name, reason, ttl, agent, as_json) -> None:
     grant = result["grant"]
     if as_json:
         _STDOUT.emit(json.dumps(grant, indent=2))
+    else:
+        say(
+            f"asked the operator: grant {grant['id']} for {grant['name']} "
+            f"({grant['ttl']}) is pending; it lapses unanswered in "
+            f"{grant['seconds_left']}s"
+        )
+        if not wait:
+            say(f"  wait for it:  scitex-security secret grant-wait {grant['id']}")
+        _STDOUT.emit(grant["id"])
+    if not wait:
         return
-    say(
-        f"asked the operator: grant {grant['id']} for {grant['name']} "
-        f"({grant['ttl']}) is pending; it lapses unanswered in "
-        f"{grant['seconds_left']}s"
-    )
-    say("  check:  scitex-security secret grant-status")
-    _STDOUT.emit(grant["id"])
+    sys.stdout.flush()
+    try:
+        final = run_wait(op, grant["id"], interval, timeout)
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    sys.exit(finish(final))
+
+
+@click.command("list-capabilities")
+@click.option("--json", "as_json", is_flag=True, help="Emit capabilities as JSON.")
+def list_capabilities_cmd(as_json: bool) -> None:
+    """List the Keeper's published use-only capabilities for this host.
+
+    \b
+    Example:
+      $ scitex-security secret list-capabilities --json
+    """
+    try:
+        capabilities = keeper()("capabilities")["capabilities"]
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    if as_json:
+        _STDOUT.emit(json.dumps(capabilities, indent=2))
+        return
+    for capability in capabilities:
+        _STDOUT.emit(f"{capability['name']}\t{capability['description']}")
 
 
 # -------------------------------------------------------------- grant-status
@@ -207,10 +203,29 @@ def status_cmd(show_all, everyone, agent, as_json) -> None:
     for g in grants:
         left = "-" if g["seconds_left"] is None else f"{g['seconds_left']}s"
         note = f"  ({g['close_reason']})" if g["close_reason"] else ""
+        if g.get("last_refusal"):
+            note += f"  [refused: {g['last_refusal']}]"
         _STDOUT.emit(
             f"{g['id']}  {g['state']:<8}  {g['name']:<24}  {g['agent']:<20}  "
             f"left {left:<7}{note}"
         )
+
+
+# -------------------------------------------------------------- grant-history
+@click.command("grant-history")
+@click.option("--limit", type=click.IntRange(1, 100), default=50, show_default=True)
+def history_cmd(limit: int) -> None:
+    """Export recent verified audit events as JSON on the keeper host.
+
+    \b
+    Example:
+      $ scitex-security secret grant-history --limit 20
+    """
+    try:
+        result = keeper()("history", limit=limit)
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    _STDOUT.emit(json.dumps({"total": result["total"], "events": result["events"]}))
 
 
 # -------------------------------------------------------------- read-granted
@@ -376,6 +391,14 @@ def serve_cmd(
         engine = GrantEngine(settings, channel)
         relay_uids = uids(tuple(relay_users) + settings.relay_users)
         admin_uids = uids(tuple(admin_users) + settings.admin_users)
+        review_uids = uids(settings.review_users)
+        if getattr(channel, "accepts_replies", True) is False and not review_uids:
+            raise SecretError(
+                "the approval channel only notifies (approve_url) and no console "
+                "account can answer: nothing could ever be approved",
+                ["  on the keeper: secret_grants.review_users: [<review account>]"],
+                code=2,
+            )
         if dry_run:
             check = getattr(channel, "check", None)
             if check is not None:
@@ -395,6 +418,7 @@ def serve_cmd(
             allowed_uids=set(allow_uids) or None,
             relay_uids=relay_uids,
             admin_uids=admin_uids,
+            review_uids=review_uids,
             stop=stop,
         )
     except (SecretError, ConfigError, OSError, ValueError) as exc:
@@ -404,16 +428,24 @@ def serve_cmd(
 def register(group: click.Group) -> None:
     for command in (
         request_cmd,
+        list_capabilities_cmd,
         status_cmd,
+        wait_cmd,
+        history_cmd,
         read_cmd,
         revoke_cmd,
         retire_cmd,
         serve_cmd,
     ):
         group.add_command(command)
+    from ._grant_exec import exec_cmd
     from ._grant_keeper_cli import register as register_keeper
 
+    group.add_command(exec_cmd)
+    from ._use_cli import register as register_use
+
     register_keeper(group)
+    register_use(group)
 
 
 __all__ = ["keeper", "register", "store_restricted"]

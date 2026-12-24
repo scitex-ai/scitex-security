@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://scitex.ai">
-    <img src="docs/scitex-logo-blue-cropped.png" alt="SciTeX" width="400">
+    <img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="80">
   </a>
 </p>
 
@@ -134,6 +134,8 @@ Store: `$PW_DIR` (exclusive) or `~/.pw`; recipients:
 `$PW_REPO/src/.gnupg.d/<host>/fingerprint`. See the `09_password-store` skill.
 
 ### Just-in-time grants
+
+> **Deployment note.** Agent-blind use is a trust boundary only when the keeper runs as a different uid than agents and agents cannot sudo/docker to it (e.g. a separate host); on a shared-uid host it prevents accidental exposure only.
 
 A restricted secret is encrypted only to a keeper's key, not to the host
 keys. An agent asks for it with a reason and a duration, the operator

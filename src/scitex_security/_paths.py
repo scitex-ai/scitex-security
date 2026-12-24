@@ -21,6 +21,8 @@ from pathlib import Path
 
 import scitex_logging as _logging
 
+from ._config import cwd_or_none, git_root_above
+
 #: Package short name (``scitex-security`` → ``security``).
 PKG_SHORT = "security"
 
@@ -43,12 +45,15 @@ _logger = _logging.getLogger(__name__)
 
 
 def _project_root() -> Path | None:
-    """Walk up from ``cwd`` to find the repository root (``.git`` sentinel)."""
-    cwd = Path.cwd().resolve()
-    for parent in [cwd] + list(cwd.parents):
-        if (parent / ".git").is_dir():
-            return parent
-    return None
+    """Walk up from ``cwd`` to find the repository root (``.git`` sentinel).
+
+    An unreadable directory (or cwd) counts as no project, so the caller
+    falls back to the user scope.
+    """
+    cwd = cwd_or_none()
+    if cwd is None:
+        return None
+    return git_root_above(cwd, require_dir=True)
 
 
 def _resolve_user_scope() -> Path:
@@ -103,7 +108,10 @@ def _get_primary_alerts_dir() -> Path:
 
 def _legacy_alerts_dir_exists() -> bool:
     """Check if the old CWD-relative ``./logs/security`` exists."""
-    return _LEGACY_ALERTS_DIR_REL.is_dir()
+    try:
+        return _LEGACY_ALERTS_DIR_REL.is_dir()
+    except OSError:  # cwd not searchable by this process
+        return False
 
 
 def _migrate_from_legacy(primary: Path) -> None:

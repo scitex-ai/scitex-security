@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from _helpers import raised
-from _secret_fakes import (
+from ._secret_fakes import (
     FAKE_AWS_KEY_ID,
     FAKE_GITHUB_PAT,
     FAKE_PEM_BLOCK,

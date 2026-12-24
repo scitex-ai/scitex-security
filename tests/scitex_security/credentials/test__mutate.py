@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import io
 import json
 import subprocess
@@ -155,6 +156,30 @@ def test_remove_dry_run_installs_nothing(fleet, keys):
     _remove(fleet, keys, install, dry_run=True)
     # Assert
     assert install.calls == []
+
+
+def test_second_same_day_removal_gets_a_new_generation(fleet, keys, manifest_doc):
+    # Arrange: the first removal is installed, the entry re-added, then removed again
+    first = RecordingInstall()
+    _remove(
+        fleet, keys, first, now=_dt.datetime(2026, 12, 6, 9, 0, tzinfo=_dt.timezone.utc)
+    )
+    doc = json.loads((first.calls[0]["work"] / "manifest.json").read_text())
+    doc["payloads"][NAME] = manifest_doc["payloads"][NAME]
+    (fleet["trust"] / "manifest.json").write_text(json.dumps(doc))
+    second = RecordingInstall()
+    # Act
+    rc = _remove(
+        fleet,
+        keys,
+        second,
+        now=_dt.datetime(2026, 12, 6, 22, 0, tzinfo=_dt.timezone.utc),
+    )
+    # Assert
+    gen = json.loads((second.calls[0]["work"] / "manifest.json").read_text())[
+        "generation"
+    ]
+    assert (rc, gen != doc["generation"]) == (0, True)
 
 
 def _fake_encrypt(keys):

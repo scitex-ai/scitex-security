@@ -43,7 +43,9 @@ from typing import Callable, List, Optional, Sequence
 from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_channel import EVENT_PREFIX, ApprovalChannel, Ask, ChannelError
 from ._grant_factor import ApprovalFactor, load_factors, parse_decision
+from ._grant_hints import hint
 from ._grant_model import (
+    ANSWER_GRACE_S,
     APPROVED,
     EXPIRED,
     FAILED,
@@ -56,13 +58,15 @@ from ._grant_model import (
     clean_reason,
     format_ttl,
     hash_code,
+    iso,
     live,
     new_code,
     new_grant_id,
     parse_ttl,
     secret_name,
 )
-from ._grant_settle import settle_reply
+from ._grant_settle import bind_question, settle_all
+from ._use_policy import load_policy
 
 
 class GrantEngine:
@@ -106,12 +110,13 @@ class GrantEngine:
         grant.state = state
         grant.closed_at = now
         grant.close_reason = why
+        grant.note(now, state, why)
         self.state.save(grant)
         self.state.audit(state, now, grant=grant, reason=why, **detail)
 
     def _sweep(self, grants: List[Grant], now: float) -> None:
         for g in grants:
-            if g.state == PENDING and now >= g.ask_deadline:
+            if g.state == PENDING and now >= g.ask_deadline + ANSWER_GRACE_S:
                 self._close(g, EXPIRED, "not answered in time", now)
             elif (
                 g.state == APPROVED and g.expires_at is not None and now >= g.expires_at
@@ -154,13 +159,15 @@ class GrantEngine:
             now = self.clock()
             grants = self.state.load_all()
             self._sweep(grants, now)
+            stem = name[:-4]
+            limit = format_ttl(self.settings.max_ttl_s)
             if ttl_s > self.settings.max_ttl_s:
                 raise self._refuse(
                     now,
                     caller,
                     name,
-                    f"ttl {format_ttl(ttl_s)} exceeds the limit "
-                    f"{format_ttl(self.settings.max_ttl_s)}",
+                    f"ttl {format_ttl(ttl_s)} exceeds the limit {limit}",
+                    hint("ttl", limit=limit),
                 )
             if not self.settings.requestable(name):
                 raise self._refuse(
@@ -168,15 +175,20 @@ class GrantEngine:
                     caller,
                     name,
                     f"'{name}' is not on the requestable list",
-                    [
-                        "  the keeper's config lists what may be asked for "
-                        "(secret_grants.allow / deny)"
-                    ],
+                    hint("allow", stem=stem),
                 )
             if not self._ciphertext(name).is_file():
                 raise self._refuse(
-                    now, caller, name, f"no restricted secret named '{name}'"
+                    now,
+                    caller,
+                    name,
+                    f"no restricted secret named '{name}'",
+                    hint("missing", stem=stem),
                 )
+            try:
+                policy, policy_digest = load_policy(self.settings.store, name)
+            except SecretError as exc:
+                raise self._refuse(now, caller, name, exc.message)
             mine = [g for g in grants if g.same_principal(caller)]
             dup = [g for g in live(mine) if g.agent == caller.agent and g.name == name]
             if dup:
@@ -185,6 +197,7 @@ class GrantEngine:
                     caller,
                     name,
                     f"grant {dup[0].id} for '{name}' is already {dup[0].state}",
+                    hint("dup", stem=stem, grant=dup[0].id),
                 )
             # The operator answers one question at a time: his authenticator
             # code is not tied to a request, so two open questions would let
@@ -196,17 +209,17 @@ class GrantEngine:
                     name,
                     f"{self.settings.max_pending} requests are already waiting "
                     "for the operator",
+                    hint("pending"),
                 )
-            if (
-                sum(g.state == PENDING for g in mine)
-                >= self.settings.max_pending_per_client
-            ):
+            waiting = [g for g in mine if g.state == PENDING]
+            if len(waiting) >= self.settings.max_pending_per_client:
                 raise self._refuse(
                     now,
                     caller,
                     name,
                     f"this caller already has "
                     f"{self.settings.max_pending_per_client} request(s) waiting",
+                    hint("pending_client", grant=waiting[0].id),
                 )
             for factor in self.factors:
                 if factor.unready():
@@ -216,15 +229,21 @@ class GrantEngine:
                         name,
                         f"approval factor '{factor.name}' is not ready: "
                         f"{factor.unready()}",
+                        hint("factor"),
                     )
-            recent = sum(g.created_at > now - 3600 for g in mine)
-            if recent >= self.settings.max_requests_per_hour:
+            recent = [g.created_at for g in mine if g.created_at > now - 3_600]
+            if len(recent) >= self.settings.max_requests_per_hour:
+                per_hour = self.settings.max_requests_per_hour
                 raise self._refuse(
                     now,
                     caller,
                     name,
-                    f"rate limit: {self.settings.max_requests_per_hour} "
-                    "requests per hour",
+                    f"rate limit: {per_hour} requests per hour",
+                    hint(
+                        "rate",
+                        limit=per_hour,
+                        retry=iso(min(recent) + 3_600) if recent else "an hour",
+                    ),
                 )
 
             grant_id = new_grant_id(now)
@@ -245,6 +264,8 @@ class GrantEngine:
                 ask_deadline=now + self.settings.approval_window_s,
                 client=caller.client,
                 ciphertext_sha256=self._digest(name),
+                policy_sha256=policy_digest,
+                use=policy.describe(),
             )
             self.state.save(grant)
             self.state.audit(
@@ -256,9 +277,10 @@ class GrantEngine:
                 ttl=format_ttl(ttl_s),
                 client=caller.client or None,
                 sha256=grant.ciphertext_sha256,
+                policy_sha256=policy_digest or None,
             )
             try:
-                self.channel.ask(
+                ref = self.channel.ask(
                     Ask(
                         grant_id=grant.id,
                         event_id=grant.event_id,
@@ -270,6 +292,8 @@ class GrantEngine:
                         code=code,
                         answer_within_s=self.settings.approval_window_s,
                         factors=tuple(f.name for f in self.factors),
+                        use=grant.use,
+                        releasable=policy.releasable,
                     )
                 )
             except Exception as exc:  # a plug-in may raise anything
@@ -280,6 +304,8 @@ class GrantEngine:
                 ) from None
             finally:
                 del code
+            if bind_question(self.channel, grant, ref):
+                self.state.save(grant)
             self.state.audit("asked", now, grant=grant, event_id=grant.event_id)
             return grant
 
@@ -304,18 +330,18 @@ class GrantEngine:
         with self.state.locked():
             now = self.clock()
             grants = self.state.load_all()
-            self._sweep(grants, now)
-            pending = {g.event_id: g for g in grants if g.state == PENDING}
-            if not pending or self.channel is None:
-                return changed
-            if not force and not self._due(time.time()):
-                return changed
-            since = min(g.created_at for g in pending.values()) - 60
-            for reply in self.channel.replies(since):
-                grant = pending.get(reply.event_id)
-                if grant is not None and settle_reply(self, grant, reply, now):
-                    changed.append(grant)
+            try:
+                self._settle(grants, now, force, changed)
+            finally:
+                # Answers first, then lapses: a request is closed as not
+                # answered only after the channel was read past its deadline.
+                self._sweep(grants, now)
         return changed
+
+    def _settle(
+        self, grants: List[Grant], now: float, force: bool, changed: List[Grant]
+    ) -> None:
+        settle_all(self, grants, now, force, changed)
 
     # --------------------------------------------------------------- status
     def status(
@@ -341,6 +367,27 @@ class GrantEngine:
             now = self.clock()
             grants = self.state.load_all()
             self._sweep(grants, now)
+            try:
+                policy, policy_digest = load_policy(self.settings.store, name)
+            except SecretError as exc:
+                self.state.audit(
+                    "read-refused", now, caller=caller, name=name, reason=exc.message
+                )
+                raise
+            if not policy.releasable:
+                # Enforced here, on the keeper, whatever the client is.
+                why = "use only: this secret is never released"
+                self.state.audit(
+                    "read-refused", now, caller=caller, name=name, reason=why
+                )
+                stem = name[:-4]
+                raise SecretError(
+                    f"'{stem}' is use-only: the keeper never releases it",
+                    [
+                        f"  use it through the keeper:  scitex-security secret exec-http "
+                        f"{stem} GET /path   (or: secret login-ssh {stem} -- user@host)"
+                    ],
+                )
             mine = [g for g in grants if g.name == name and g.belongs_to(caller)]
             grant = next((g for g in mine if g.state == APPROVED), None)
             if grant is None:
@@ -370,9 +417,10 @@ class GrantEngine:
                     reason="the secret is no longer in the store",
                 )
                 raise SecretError(f"restricted secret '{name}' is not in the store")
-            if grant.ciphertext_sha256 and grant.ciphertext_sha256 != self._digest(
-                name
-            ):
+            if (
+                grant.ciphertext_sha256
+                and grant.ciphertext_sha256 != self._digest(name)
+            ) or grant.policy_sha256 != policy_digest:
                 # What the operator approved is no longer what is stored.
                 self._close(
                     grant, REVOKED, "the stored secret changed after the request", now
@@ -448,6 +496,7 @@ class GrantEngine:
                 g.state = REVOKED
                 g.closed_at = now
                 g.close_reason = f"revoked by {caller.agent}"
+                g.note(now, REVOKED, g.close_reason)
                 self.state.save(g)
                 self.state.audit(REVOKED, now, grant=g, caller=caller)
             return hits
