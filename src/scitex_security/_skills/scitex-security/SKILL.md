@@ -46,6 +46,7 @@ signatures.
 - [14_grant-history.md](14_grant-history.md) — verified audit history export for operators
 - [15_grant-wait.md](15_grant-wait.md) — waiting for an answer: `secret grant-wait`, `request --wait`, exit codes
 - [16_secret-exec.md](16_secret-exec.md) — THE way to use a borrowed secret: `secret exec NAME -- CMD`, the GitHub recipe, fail-loud refusals, `keeper configure`
+- [17_password-generator.md](17_password-generator.md) — `password make|show-rules` and `scitex_security.password`: random passwords from `secrets`, classes, limits, entropy
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables
