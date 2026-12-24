@@ -9,10 +9,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Key-injecting HTTP proxy: an upstream whose first address refuses the connection (often IPv6)
+  is reached at its next one; the request failed before. As before, the name is resolved once and
+  refused when any of its addresses is not allowed, and a failing certificate ends the request.
 - `domains watch`: a `new-cert` event now needs a certificate issued no
   earlier than 7 days before the previous run. crt.sh sometimes answers an
   exact-name query with an empty list and returns months-old certificates
   on a later day, which was reported as a new certificate.
+
+### Changed
+
+- CI: the checks (tests, import, audit, docs) run on GitHub's own machines when the organization
+  variable `CI_CHECKS_RUNS_ON` says so. Releases stay on our runners.
 
 ## [0.12.0] - 2026-12-23
 
