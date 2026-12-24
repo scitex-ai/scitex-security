@@ -2,14 +2,19 @@
 
 import json
 import re
+import subprocess
+import sys
 
+import pytest
 from _helpers import raised
 
 from scitex_security._rotate._common import Abort
+from scitex_security._rotate._install import DELTA_CHECK
 from scitex_security._rotate._logic import (
     LoadedEnv,
     check_env_diff,
     infer_kind,
+    is_later_generation,
     manifest_delta_is_plus_one,
     manifest_plus_one,
     parse_probe_output,
@@ -318,6 +323,33 @@ def test_delta_rejects_a_changed_top_level_field():
     ok = manifest_delta_is_plus_one(_installed(), candidate, NEW)
     # Assert
     assert ok is False
+
+
+@pytest.mark.parametrize(
+    "installed,candidate,later",
+    [
+        ("20261225T090000Z-a-approve", "20261225T100000Z-b-add", False),
+        ("20261225T100000Z-a-approve", "20261225T090000Z-b-add", True),
+        ("20261225T100000Z-a-approve", "20261225-b-add", True),
+        ("20261225T100000Z-a-approve", "2026-11-27-old", True),
+        ("20261225T100000Z-a-approve", "first", True),
+        ("2026-11-27-old", "20261225T090000Z-b-add", False),
+        ("first", "20261225T090000Z-b-add", False),
+        ("2026-11-27-old", "2026-11-27-old", False),
+    ],
+)
+def test_order_of_generations(tmp_path, installed, candidate, later):
+    # Arrange
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.write_text(json.dumps({"generation": installed}))
+    b.write_text(json.dumps({"generation": candidate}))
+    # Act
+    python = is_later_generation(json.loads(a.read_text()), json.loads(b.read_text()))
+    host = subprocess.run(
+        [sys.executable, "-I", "-c", DELTA_CHECK, str(a), str(b), "new", "x.gpg"]
+    ).returncode
+    # Assert
+    assert (python, host == 3) == (later, later)
 
 
 def test_payload_tag_is_first_eight_hex_after_prefix():

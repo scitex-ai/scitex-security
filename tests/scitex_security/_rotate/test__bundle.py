@@ -4,6 +4,7 @@ import pytest
 
 from scitex_security._rotate._bundle import (
     ABSENT,
+    MIXED,
     NEW,
     NEWER,
     OTHER,
@@ -15,7 +16,8 @@ from scitex_security._rotate._bundle import (
 )
 
 BASE, MANIFEST, SIG, REST = "a" * 64, "b" * 64, "c" * 64, "d" * 64
-BUNDLE = Bundle("new", "x.gpg", "x.gpg", "ref.gpg", BASE, MANIFEST, SIG)
+BASE_SIG = "e" * 64
+BUNDLE = Bundle("new", "x.gpg", "x.gpg", "ref.gpg", BASE, BASE_SIG, MANIFEST, SIG)
 
 
 def _probe(manifest, sig, *history):
@@ -29,13 +31,25 @@ def _probe(manifest, sig, *history):
     [
         (_probe(MANIFEST, SIG, BASE), NEW),
         (_probe(MANIFEST, REST, BASE), TORN),
-        (_probe(BASE, REST), PREVIOUS),
+        (_probe(BASE, BASE_SIG), PREVIOUS),
+        (_probe(BASE, REST), MIXED),
         (_probe(REST, REST, BASE, MANIFEST), NEWER),
+        (_probe(BASE, REST, MANIFEST), NEWER),
         (_probe(REST, REST, BASE), OTHER),
         ("SCITEX_NO_TRUST_DIR\n", ABSENT),
         ("", UNKNOWN),
     ],
-    ids=["new", "torn", "previous", "newer", "other", "absent", "no-answer"],
+    ids=[
+        "new",
+        "torn",
+        "previous",
+        "mixed",
+        "newer",
+        "had-it",
+        "other",
+        "absent",
+        "no-answer",
+    ],
 )
 def test_state_of_a_host(output, expected):
     # Arrange
@@ -48,7 +62,9 @@ def test_state_of_a_host(output, expected):
 
 def test_a_removal_bundle_has_no_ciphertext_file():
     # Arrange
-    bundle = Bundle("remove", "a.gpg,b.gpg", "a.gpg", "ref.gpg", BASE, MANIFEST, SIG)
+    bundle = Bundle(
+        "remove", "a.gpg,b.gpg", "a.gpg", "ref.gpg", BASE, BASE_SIG, MANIFEST, SIG
+    )
     # Act
     files = bundle.files
     # Assert

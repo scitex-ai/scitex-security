@@ -34,7 +34,9 @@ def test_add_entry_adds_exactly_one_payload(manifest_doc):
     before = set(manifest_doc["payloads"])
     # Act
     after = json.loads(
-        manifest_add_entry(manifest_doc, NAME, "d" * 64, "secret_value", "g2")
+        manifest_add_entry(
+            manifest_doc, NAME, "d" * 64, "secret_value", "2026-12-25-new"
+        )
     )
     # Assert
     assert set(after["payloads"]) - before == {NAME}
@@ -45,7 +47,7 @@ def test_add_entry_records_hash_and_kind(manifest_doc):
     sha = "d" * 64
     # Act
     after = json.loads(
-        manifest_add_entry(manifest_doc, NAME, sha, "secret_value", "g2")
+        manifest_add_entry(manifest_doc, NAME, sha, "secret_value", "2026-12-25-new")
     )
     # Assert
     assert after["payloads"][NAME] == {"ciphertext_sha256": sha, "kind": "secret_value"}
@@ -65,14 +67,14 @@ def test_add_entry_bumps_the_generation(manifest_doc):
 @pytest.mark.parametrize(
     "name,sha,kind,generation",
     [
-        ("owner@example.org.gpg", "d" * 64, "secret_value", "g2"),
-        ("../evil.gpg", "d" * 64, "secret_value", "g2"),
-        ("dir/evil.gpg", "d" * 64, "secret_value", "g2"),
-        ("not-gpg.txt", "d" * 64, "secret_value", "g2"),
-        (NAME, "d" * 64, "shell_config", "g2"),
-        (NAME, "d" * 64, "", "g2"),
-        (NAME, "D" * 64, "secret_value", "g2"),
-        ("Owner@example.org.gpg", "d" * 64, "secret_value", "g2"),
+        ("owner@example.org.gpg", "d" * 64, "secret_value", "2026-12-25-new"),
+        ("../evil.gpg", "d" * 64, "secret_value", "2026-12-25-new"),
+        ("dir/evil.gpg", "d" * 64, "secret_value", "2026-12-25-new"),
+        ("not-gpg.txt", "d" * 64, "secret_value", "2026-12-25-new"),
+        (NAME, "d" * 64, "shell_config", "2026-12-25-new"),
+        (NAME, "d" * 64, "", "2026-12-25-new"),
+        (NAME, "D" * 64, "secret_value", "2026-12-25-new"),
+        ("Owner@example.org.gpg", "d" * 64, "secret_value", "2026-12-25-new"),
         (NAME, "d" * 64, "secret_value", "2026-11-27-old"),
         (NAME, "d" * 64, "secret_value", ""),
     ],
@@ -103,7 +105,9 @@ def test_add_entry_refuses_bad_requests(manifest_doc, name, sha, kind, generatio
 
 
 def _candidate(doc):
-    return json.loads(manifest_add_entry(doc, NAME, "d" * 64, "secret_value", "g2"))
+    return json.loads(
+        manifest_add_entry(doc, NAME, "d" * 64, "secret_value", "2026-12-25-new")
+    )
 
 
 def _host_rule(tmp_path, installed, candidate, mode="new", name=NAME) -> int:

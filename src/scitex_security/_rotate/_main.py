@@ -19,7 +19,7 @@ from . import _crypto as crypto
 from ._bundle import report_unfinished, write_bundle
 from ._common import CHANNEL, EVENT_ABORT, EVENT_CONFIRM, Abort, say, sha256
 from ._dotfiles import open_pr
-from ._install import install_all
+from ._install import install_all, is_unfinished
 from ._logic import (
     check_env_diff,
     infer_kind,
@@ -107,7 +107,7 @@ def _release(
     results = install_all(cfg, work, work.name, bundle.files)
     for host, res in results.items():
         say(f"{host}: {res}")
-    if any(r == "FAIL" for r in results.values()):
+    if is_unfinished(cfg, results):
         report_unfinished(cfg, work, bundle, results)
         say("The dotfiles PR was not opened; commit the new payload", new_name)
         say("from that bundle and point its loader at it by hand.")

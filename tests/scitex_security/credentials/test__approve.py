@@ -37,9 +37,9 @@ def test_replace_changes_only_the_named_entry(manifest_doc):
     # Arrange
     before = manifest_doc["payloads"]
     # Act
-    after = json.loads(manifest_replace_hash(manifest_doc, NAME, "d" * 64, "g2"))[
-        "payloads"
-    ]
+    after = json.loads(
+        manifest_replace_hash(manifest_doc, NAME, "d" * 64, "2026-12-25-new")
+    )["payloads"]
     # Assert
     assert {k for k in before if before[k] != after[k]} == {NAME}
 
@@ -48,7 +48,7 @@ def test_replace_sets_the_new_hash(manifest_doc):
     # Arrange
     new = "d" * 64
     # Act
-    after = json.loads(manifest_replace_hash(manifest_doc, NAME, new, "g2"))
+    after = json.loads(manifest_replace_hash(manifest_doc, NAME, new, "2026-12-25-new"))
     # Assert
     assert after["payloads"][NAME]["ciphertext_sha256"] == new
 
@@ -65,9 +65,9 @@ def test_replace_bumps_the_generation(manifest_doc):
 @pytest.mark.parametrize(
     "name,sha,generation",
     [
-        ("bash-config-0123456789abcdef01234567.gpg", "d" * 64, "g2"),
-        ("missing@example.org.gpg", "d" * 64, "g2"),
-        (NAME, "b" * 64, "g2"),
+        ("bash-config-0123456789abcdef01234567.gpg", "d" * 64, "2026-12-25-new"),
+        ("missing@example.org.gpg", "d" * 64, "2026-12-25-new"),
+        (NAME, "b" * 64, "2026-12-25-new"),
         (NAME, "d" * 64, "2026-11-27-old"),
         (NAME, "d" * 64, ""),
     ],
@@ -94,7 +94,7 @@ def test_replace_refuses_bad_requests(manifest_doc, name, sha, generation):
 
 def _candidate(doc, **change):
     out = json.loads(json.dumps(doc))
-    out["generation"] = change.get("generation", "g2")
+    out["generation"] = change.get("generation", "2026-12-25-new")
     out["payloads"][NAME]["ciphertext_sha256"] = "d" * 64
     return out
 

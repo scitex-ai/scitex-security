@@ -195,6 +195,25 @@ def manifest_delta_is_plus_one(
     return other_keys_same and added == {new_name} and not removed and not changed
 
 
+_GENERATION_RE = re.compile(
+    r"(\d{4})-?(\d\d)-?(\d\d)(?:T(\d{6})Z)?(?!\d)"  # a date, since 0.6.1 with the second
+)
+
+
+def generation_time(manifest: Mapping) -> str:
+    """``YYYYMMDDHHMMSS`` a manifest's ``generation`` starts with, ``""`` if none."""
+    match = _GENERATION_RE.match(str(manifest.get("generation") or ""))
+    return "".join(match.groups("000000")) if match else ""
+
+
+def is_later_generation(installed: Mapping, candidate: Mapping) -> bool:
+    """Whether ``installed`` is of a later generation than ``candidate``.
+
+    Same rule each host's installer applies: it only moves forward.
+    """
+    return generation_time(installed) > generation_time(candidate)
+
+
 def payload_tag(name: str, prefix: str) -> str:
     """Short tag for branch / directory names: first 8 hex chars after ``prefix``."""
     return name[len(prefix) : len(prefix) + 8]

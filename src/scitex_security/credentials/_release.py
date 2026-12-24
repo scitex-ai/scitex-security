@@ -19,13 +19,15 @@ import dataclasses
 import datetime as _dt
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 from .._rotate import _bundle as bundles
 from .._rotate import _crypto as crypto
 from .._rotate._common import Abort, say, sha256
-from .._rotate._install import install_all
+from .._rotate._install import install_all, is_unfinished
+from .._rotate._logic import is_later_generation
 from .._rotate._settings import RotateSettings
 
 CONFIRM_WORD = "install"
@@ -85,6 +87,11 @@ def sign_and_install(
 ) -> int:
     """Sign ``manifest``, install it on every host and log the outcome. Returns 0 or 1."""
     try:
+        if is_later_generation(json.loads(base), json.loads(manifest)):
+            raise Abort(
+                "the installed manifest is of a later time than this host's clock; "
+                "correct the clock (nothing signed)"
+            )
         work = crypto.expand(cfg.runtime_dir) / work_name
         work.mkdir(mode=0o700, parents=True)
         if cipher is not None:
@@ -112,15 +119,19 @@ def sign_and_install(
     return _install(cfg, record, work, bundle, install)
 
 
-def _install(cfg, record, work, bundle, install, hosts=None) -> int:
-    """Install ``bundle`` on ``hosts`` (default: all), log it and report what is unfinished."""
+def _install(cfg, record, work, bundle, install, hosts=None, kept=None) -> int:
+    """Install ``bundle`` from ``work`` on ``hosts`` (default: all), log and report it.
+
+    ``kept`` is the directory that remains afterwards (default: ``work``).
+    """
+    kept = kept or work
     target = cfg if hosts is None else dataclasses.replace(cfg, hosts=hosts)
-    results = install(target, work, work.name, bundle.files)
+    results = install(target, work, kept.name, bundle.files)
     for host, result in results.items():
         say(f"{host}: {result}")
     log_decision(cfg.decision_log, dict(record, decision="installed", results=results))
-    if any(r == "FAIL" for r in results.values()):
-        bundles.report_unfinished(cfg, work, bundle, results)
+    if is_unfinished(cfg, results):
+        bundles.report_unfinished(cfg, kept, bundle, results)
         return 1
     return 0
 
@@ -139,16 +150,29 @@ def install_bundle(
     """Send the kept, already signed bundle to the hosts that miss it.
 
     Only a host that holds the manifest the bundle was built on, or an
-    incomplete pair of it, is written to. Other hosts are contacted only
-    once the controller has, or had, this manifest. Returns 0 when no host
-    misses it any more, else 1.
+    incomplete pair of it, gets it; the word is asked for these. A host that
+    has it is verified again, and goes back to its newest earlier signed
+    manifest when that fails. Other hosts are contacted only once the
+    controller has, or had, this manifest. ``directory`` is only read: the
+    files are checked in, and sent from, a private copy. Returns 0 when no
+    host misses the bundle any more, else 1.
     """
-    work = Path(directory).expanduser().resolve()
-    bundle = bundles.read_bundle(cfg, work)
+    kept = Path(directory).expanduser().resolve()
     if not signer_available(cfg):
         raise Abort("run install-bundle on the controller")
-    if yes and bundle.mode in ("new", "add"):
-        raise Abort("a new entry always needs the typed word; run without --yes")
+    runtime = crypto.expand(cfg.runtime_dir)
+    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="install-bundle-", dir=runtime) as private:
+        work = Path(private)
+        bundles.copy_bundle(kept, work)
+        bundle = bundles.read_bundle(cfg, work)
+        if yes and bundle.mode in ("new", "add"):
+            raise Abort("a new entry always needs the typed word; run without --yes")
+        return _send(cfg, kept, work, bundle, dry_run, yes, confirm, install, now)
+
+
+def _send(cfg, kept, work, bundle, dry_run, yes, confirm, install, now) -> int:
+    """Send ``bundle``, checked in the private directory ``work``, copied from ``kept``."""
     say("bundle:", bundle.mode, bundle.name, "| manifest:", bundle.manifest_sha256[:12])
     states = bundles.host_states(cfg, bundle)
     for host, (state, digest) in states.items():
@@ -156,30 +180,40 @@ def install_bundle(
     unfit = (bundles.OTHER, bundles.UNKNOWN, bundles.ABSENT)
     if states[cfg.controller][0] in unfit:
         raise Abort("the controller's manifest does not fit this bundle; nothing sent")
-    missing = [
-        h for h, (s, _) in states.items() if s in (bundles.PREVIOUS, bundles.TORN)
-    ]
-    odd = [h for h, (s, _) in states.items() if s in (bundles.OTHER, bundles.UNKNOWN)]
+
+    def holding(*wanted):
+        return [h for h, (state, _) in states.items() if state in wanted]
+
+    missing = holding(bundles.PREVIOUS, bundles.MIXED, bundles.TORN)
+    present = holding(bundles.NEW)
+    odd = holding(bundles.OTHER, bundles.UNKNOWN)
     if odd:
         say("not written to (see above):", ", ".join(odd))
-    if dry_run or not missing:
-        say("hosts that miss this bundle:", ", ".join(missing) or "none")
-        if dry_run:
-            say("DRY-RUN complete: nothing installed")
-        return 1 if odd and not dry_run else 0
+    say("hosts that miss this bundle:", ", ".join(missing) or "none")
+    if present:
+        say("hosts to verify again:", ", ".join(present))
+    if dry_run:
+        say("DRY-RUN complete: nothing installed")
+        return 0
+    if not missing and not present:
+        return 1 if odd else 0
     stamp = (now or _dt.datetime.now(_dt.timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
     record = {
         "at": stamp,
         "mode": "install-bundle",
-        "bundle": work.name,
+        "bundle": kept.name,
         "payload": bundle.name,
         "manifest_sha256": bundle.manifest_sha256,
         "hosts": missing,
+        "verified_again": present,
     }
-    what = f"send the signed bundle to {', '.join(missing)}"
-    confirm_install(cfg, record, what, yes=yes, confirm=confirm)
+    if missing:
+        what = f"send the signed bundle to {', '.join(missing)}"
+        confirm_install(cfg, record, what, yes=yes, confirm=confirm)
     bundles.write_installer(cfg, work, bundle)
-    status = _install(cfg, record, work, bundle, install, hosts=missing)
+    # On a host that has the bundle, the installer only verifies it.
+    hosts = present + missing
+    status = _install(cfg, record, work, bundle, install, hosts=hosts, kept=kept)
     return 1 if odd else status
 
 
