@@ -4,6 +4,10 @@
 
 """``scitex-security secret {encrypt,decrypt,list,list-recipients}``.
 
+The just-in-time grant commands (``request``, ``grant-status``,
+``read-granted``, ``revoke``, ``retire``, ``serve-grants``) live in
+``_grant_cli`` and are registered on the same group.
+
 Thin wrappers over :mod:`scitex_security.secret`. The contract is the one
 the shell tools established: stdout is the payload only (the secret,
 byte-exact, or a path), every diagnostic is on stderr, a failure exits 1
@@ -51,6 +55,10 @@ def secret_group() -> None:
     diagnostic goes to stderr; failures exit non-zero.
     Env: PW_DIR (store, exclusive), PW_REPO (recipient keys), PW_GPG, GNUPGHOME,
          SCITEX_SECURITY_SECRET_FALLBACK_STORES / _REPOS (os.pathsep-separated).
+    Restricted secrets (encrypt --restricted) are released only through a
+    grant: request -> operator's OK -> read-granted, until it expires.
+    With --policy the keeper uses them instead (secret exec-http, secret login-ssh):
+    the agent never receives the value.
     """
 
 
@@ -70,6 +78,25 @@ def secret_group() -> None:
     help="Accept a -f FILE that group/others can read (warns).",
 )
 @click.option(
+    "--restricted",
+    is_flag=True,
+    help="Encrypt to the grant keeper's key only (no host key): readable "
+    "solely through an approved grant (secret request / read-granted).",
+)
+@click.option(
+    "--replace",
+    is_flag=True,
+    help="With --restricted: replace an existing restricted secret.",
+)
+@click.option(
+    "--policy",
+    "policy_file",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="With --restricted: YAML/JSON use policy (release: never, http: ..., "
+    "ssh_cert: ...). Shown to the operator in every approval question.",
+)
+@click.option(
     "-p",
     "--password",
     "password",
@@ -80,7 +107,16 @@ def secret_group() -> None:
     expose_value=True,
 )
 @click.pass_context
-def encrypt_cmd(ctx, target, source_file, allow_loose_perms, password) -> None:
+def encrypt_cmd(
+    ctx,
+    target,
+    source_file,
+    allow_loose_perms,
+    restricted,
+    replace,
+    policy_file,
+    password,
+) -> None:
     """Store a secret as NAME.gpg, encrypted to every recipient host.
 
     There is NO -p: a secret on the command line is visible in ps and shell
@@ -91,6 +127,8 @@ def encrypt_cmd(ctx, target, source_file, allow_loose_perms, password) -> None:
     Example:
       $ printf '%s' "$X" | scitex-security secret encrypt -t service.gpg
       $ scitex-security secret encrypt -t service.gpg -f ~/.private/value
+      $ printf '%s' "$X" | scitex-security secret encrypt --restricted -t admin.gpg
+      $ scitex-security secret encrypt --restricted -t cf-dns.gpg -f token --policy cf-dns.yaml
     """
     from ._encrypt import encrypt
 
@@ -112,7 +150,24 @@ def encrypt_cmd(ctx, target, source_file, allow_loose_perms, password) -> None:
         sys.exit(2)
     if not target:
         _usage_error(ctx, "No target given.")
+    if replace and not restricted:
+        _usage_error(ctx, "--replace only applies with --restricted.")
+    if policy_file and not restricted:
+        _usage_error(ctx, "--policy only applies with --restricted.")
     try:
+        if restricted:
+            from ._grant_cli import store_restricted
+
+            say(
+                store_restricted(
+                    target,
+                    source_file,
+                    allow_loose_perms=allow_loose_perms,
+                    replace=replace,
+                    policy_file=policy_file,
+                )
+            )
+            return
         result = encrypt(target, source_file, allow_loose_perms=allow_loose_perms)
     except (SecretError, ConfigError, OSError) as exc:
         _fail(exc)
@@ -302,6 +357,10 @@ secret_group.add_command(
     )
 )
 
+
+from ._grant_cli import register as _register_grants  # noqa: E402
+
+_register_grants(secret_group)
 
 __all__ = ["secret_group"]
 

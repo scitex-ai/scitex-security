@@ -125,7 +125,9 @@ def remove_payloads(
         raise Abort("the reference payload cannot be removed")
     installed = crypto.installed_manifest(cfg)
     stamp = _stamp(now)
-    generation = f"{stamp[:8]}-remove-{len(names)}"
+    generation = (
+        f"{stamp}-remove-{len(names)}"  # full UTC second: same-day removals differ
+    )
     manifest = manifest_without(
         installed, names, generation, tuple(cfg.approvable_kinds)
     )

@@ -1,7 +1,7 @@
 """Tests for the Claude Code PostToolUse adapter (real gitleaks, fake secrets)."""
 
 import pytest
-from _secret_fakes import (
+from ._secret_fakes import (
     FAKE_GITHUB_PAT,
     FAKE_UNFORMATTED_VALUE,
     GITLEAKS,

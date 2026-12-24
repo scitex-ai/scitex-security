@@ -206,6 +206,7 @@ def encrypt(
     allow_loose_perms: bool = False,
     store: Optional[Path] = None,
     repo: Optional[Path] = None,
+    recipient_dir: Optional[Path] = None,
 ) -> EncryptResult:
     """Encrypt a secret into the store as ``target`` (a bare ``NAME.gpg``).
 
@@ -220,6 +221,10 @@ def encrypt(
         of the CLI.
     store, repo : Path, optional
         Override ``$PW_DIR`` / ``$PW_REPO`` resolution.
+    recipient_dir : Path, optional
+        Encrypt to the keys in this directory (``<name>/fingerprint`` and
+        ``public.asc``) instead of the repo's host keys. Used for the
+        restricted class, whose only recipient is the grant keeper.
 
     Returns
     -------
@@ -232,7 +237,11 @@ def encrypt(
     """
     validate_encrypt_target(target)
     store = store if store is not None else write_store()
-    repo = repo if repo is not None else recipient_repo()
+    if recipient_dir is None:
+        repo = repo if repo is not None else recipient_repo()
+        keys_dir = recipients_dir(repo)
+    else:
+        keys_dir = Path(recipient_dir)
 
     if not (store / target).is_file():
         similar = similar_targets(target, store)
@@ -263,10 +272,10 @@ def encrypt(
 
         # Refuse on zero BEFORE touching the store: an "encrypted" file nobody
         # can open looks exactly like a stored secret.
-        recips = recipients(repo)
+        recips = recipients(directory=keys_dir)
         if not recips:
             raise SecretError(
-                f"{COMMAND}: ERROR: no recipients found under {recipients_dir(repo)}",
+                f"{COMMAND}: ERROR: no recipients found under {keys_dir}",
                 ["  Publish at least one host key first:  pw-host-key.sh generate"],
             )
         import_public_keys(recips)

@@ -32,7 +32,8 @@ def test_alert_renders_as_a_valid_notice():
     # Act
     subject, _body = stxn.render_template("notice", data)
     # Assert
-    assert subject.startswith("[SciTeX][scitex-security] FYI: 2 new look-alike")
+    # scitex-notification owns the form of the prefix; the rest is ours.
+    assert "scitex-security] FYI: 2 new look-alike" in subject
 
 
 def test_alert_lists_high_risk_first():

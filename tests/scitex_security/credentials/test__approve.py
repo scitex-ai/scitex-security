@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 
@@ -12,7 +14,7 @@ import pytest
 from conftest import RecordingInstall, dummy_sign, encrypt
 
 from scitex_security._rotate._common import Abort
-from scitex_security._rotate._install import DELTA_CHECK
+from scitex_security._rotate._install import DELTA_CHECK, INSTALLER
 from scitex_security.credentials import (
     approve_ciphertext,
     check_ciphertext,
@@ -427,3 +429,96 @@ def test_approve_refuses_the_reference_payload_itself(fleet, keys, tmp_path):
     # Assert
     with pytest.raises(Abort, match="itself"):
         call()
+
+
+# --- same-day re-approval (regression: generation was YYYYMMDD only) -----------
+
+_FULL_GEN = re.compile(r"\d{8}T\d{6}Z-owner-approve")
+
+
+def _oldgen_snippet() -> str:
+    """The installer's real OLDGEN one-liner (names history/<generation>/ on each host)."""
+    line = next(x for x in INSTALLER.splitlines() if x.lstrip().startswith("OLDGEN="))
+    return re.search(r"-I -c '(.*)' \"\$T/manifest.json\"", line).group(1)
+
+
+def _host_installs(fleet, work) -> None:
+    """What a PASSing host leaves behind: the bundle's manifest becomes the installed one."""
+    (fleet["trust"] / "manifest.json").write_bytes(
+        (work / "manifest.json").read_bytes()
+    )
+
+
+@pytest.fixture
+def approved_twice_same_day(fleet, keys, tmp_path):
+    runs = []
+    for i, (hh, mm) in enumerate([(9, 15), (21, 40)]):
+        cipher = encrypt(keys, "host", f"value-{i}\n".encode())
+        path = tmp_path / f"{i}-{NAME}"
+        path.write_bytes(cipher)
+        install = RecordingInstall()
+        rc = approve_ciphertext(
+            fleet["cfg"],
+            NAME,
+            path,
+            _sha(cipher),
+            yes=True,
+            gnupghome=str(keys["base"] / "host"),
+            sign=dummy_sign(keys),
+            install=install,
+            now=_dt.datetime(2026, 12, 6, hh, mm, 0, tzinfo=_dt.timezone.utc),
+        )
+        work = install.calls[0]["work"]
+        doc = json.loads((work / "manifest.json").read_text())
+        runs.append({"rc": rc, "work": work, "doc": doc})
+        _host_installs(fleet, work)
+    return runs
+
+
+def test_second_same_day_approval_is_not_aborted(approved_twice_same_day):
+    # Arrange
+    runs = approved_twice_same_day
+    # Act
+    rcs = [r["rc"] for r in runs]
+    # Assert
+    assert rcs == [0, 0]
+
+
+def test_same_day_approvals_get_distinct_full_stamp_generations(
+    approved_twice_same_day,
+):
+    # Arrange
+    gens = [r["doc"]["generation"] for r in approved_twice_same_day]
+    # Act
+    shapes = [bool(_FULL_GEN.fullmatch(g)) for g in gens]
+    # Assert
+    assert (shapes, gens[0] != gens[1]) == ([True, True], True)
+
+
+def test_host_rule_accepts_the_same_day_second_approval(
+    approved_twice_same_day, tmp_path
+):
+    # Arrange
+    first, second = (r["doc"] for r in approved_twice_same_day)
+    # Act
+    rc = _host_rule(tmp_path, first, second)
+    # Assert
+    assert rc == 0
+
+
+def test_installer_history_dir_keeps_the_full_stamp_generation(
+    approved_twice_same_day, tmp_path
+):
+    # Arrange
+    first = approved_twice_same_day[0]["doc"]
+    path = tmp_path / "installed.json"
+    path.write_text(json.dumps(first))
+    # Act
+    out = subprocess.run(
+        ["python3", "-I", "-c", _oldgen_snippet(), str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    # Assert
+    assert out == first["generation"]

@@ -12,6 +12,7 @@ Subcommands follow the verb-noun convention (general/03_interface_02_cli):
     scitex-security rotate-credential P V   # Operator-run rotation inside a signed payload
     scitex-security credentials ...         # status / check / approve / rotate / migrate-layout
     scitex-security secret ...              # encrypt / decrypt / list / recipients (password store)
+    scitex-security keeper ...              # status / list / add / grants / allow (on the keeper host)
     scitex-security list-python-apis        # Introspect public Python API
     scitex-security mcp list-tools          # Introspect MCP tool surface (none)
 """
@@ -433,6 +434,10 @@ main.add_command(_credentials_group, name="credentials")
 from .secret._cli import secret_group as _secret_group  # noqa: E402
 
 main.add_command(_secret_group, name="secret")
+
+from .keeper._cli import keeper_group as _keeper_group  # noqa: E402
+
+main.add_command(_keeper_group, name="keeper")
 
 
 # Wire canonical install-shell-completion + print-shell-completion (§1a).
