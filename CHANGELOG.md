@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `domains watch`: a `new-cert` event now needs a certificate issued no
+  earlier than 7 days before the previous run. crt.sh sometimes answers an
+  exact-name query with an empty list and returns months-old certificates
+  on a later day, which was reported as a new certificate.
+
 ## [0.12.0] - 2026-12-23
 
 ### Added
