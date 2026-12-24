@@ -14,6 +14,7 @@ import getpass
 import json
 import os
 import re
+import termios
 import urllib.error
 import urllib.request
 import warnings
@@ -68,6 +69,7 @@ def read_confirmation(prompt: str) -> str:
     """Read one typed line from the controlling terminal; stdin is never read.
 
     Aborts without a usable ``/dev/tty``, so a piped word is not a confirmation.
+    Input typed or pasted before the prompt is dropped.
     """
     try:
         fd = os.open(_TTY, os.O_RDWR | os.O_NOCTTY)
@@ -76,6 +78,7 @@ def read_confirmation(prompt: str) -> str:
             "no controlling terminal; the confirmation is typed on a terminal only"
         ) from None
     try:
+        termios.tcflush(fd, termios.TCIFLUSH)
         os.write(fd, prompt.encode())
         return os.read(fd, 1024).decode(errors="replace").strip("\r\n")
     finally:
@@ -234,7 +237,8 @@ def installed_manifest_bytes(cfg: RotateSettings) -> bytes:
         raise Abort(
             f"the manifest in {trust} is not signed by the pinned issuer; "
             "if an earlier run was interrupted, finish it with "
-            "'scitex-security credentials install-bundle DIR'"
+            "'scitex-security credentials install-bundle DIR'; if the issuer was "
+            "changed, sign the installed manifest again with the pinned one first"
         )
     return manifest
 

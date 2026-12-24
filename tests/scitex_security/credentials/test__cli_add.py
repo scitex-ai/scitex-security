@@ -90,12 +90,13 @@ def test_a_piped_word_is_not_logged_as_typed(command, tmp_path):
     assert [d.get("confirmed_by") for d in fleet.decisions()] == [None], unwanted
 
 
-def _on_terminal(argv, env, cwd, word):
-    """Run ``argv`` on a new terminal and type ``word`` after the prompt."""
+def _on_terminal(argv, env, cwd, word, ahead=b""):
+    """Run ``argv`` on a new terminal; type ``ahead`` at once and ``word`` after the prompt."""
     pid, fd = pty.fork()
     if pid == 0:  # child
         os.chdir(cwd)
         os.execve(argv[0], argv, env)
+    os.write(fd, ahead)
     seen, typed, deadline = b"", False, time.monotonic() + 60
     while time.monotonic() < deadline:
         if not select.select([fd], [], [], 1)[0]:
@@ -122,6 +123,15 @@ def test_the_word_typed_on_a_terminal_decides(command, tmp_path, word, status):
     code, _ = _on_terminal(argv, env, tmp_path, word)
     # Assert
     assert (code, NAME in fleet.names("worker")) == (status, status == 0)
+
+
+def test_only_a_line_typed_after_the_prompt_counts(command, tmp_path):
+    # Arrange
+    fleet, argv, env = command
+    # Act
+    code, _ = _on_terminal(argv, env, tmp_path, b"no", ahead=b"install\n")
+    # Assert
+    assert (code, fleet.pairs()) == (2, (fleet.base, fleet.base))
 
 
 def test_the_typed_word_is_logged_as_typed(command, tmp_path):

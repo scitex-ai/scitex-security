@@ -15,6 +15,7 @@ directory is touched. Files in a host's directory make it misbehave:
 
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import json
 import os
@@ -25,7 +26,12 @@ from pathlib import Path
 from conftest import dummy_sign, encrypt, gpg
 
 from scitex_security._rotate._settings import settings_from_mapping
-from scitex_security.credentials import add_ciphertext, approve_ciphertext
+from scitex_security.credentials import (
+    add_ciphertext,
+    approve_ciphertext,
+    install_bundle,
+    remove_payloads,
+)
 
 REF, OWNER, NAME = "ref@example.org.gpg", "owner@example.org.gpg", "backup-repo.gpg"
 
@@ -210,3 +216,29 @@ class StubFleet:
 
     def approve(self, name: str = OWNER, **kw) -> int:
         return self._release(approve_ciphertext, name, yes=True, **kw)
+
+    def remove(self, *names: str, **kw) -> int:
+        sign = dummy_sign(self.keys)
+        return remove_payloads(self.cfg, names, yes=True, sign=sign, **kw)
+
+    def finish(self, bundle: "Path | None" = None, **kw) -> int:
+        """``credentials install-bundle`` (default: the oldest kept bundle)."""
+        kw.setdefault("confirm", lambda prompt: "install")
+        kw.setdefault("signer_available", lambda c: True)
+        return install_bundle(self.cfg, bundle or self.bundles()[0], **kw)
+
+    def pairs(self) -> tuple:
+        """Installed pairs of the controller and the worker."""
+        return self.pair("ctl"), self.pair("worker")
+
+    def edit_bundle(self, **changes) -> Path:
+        """Change fields in the oldest kept ``bundle.json``; returns its directory."""
+        folder = self.bundles()[0]
+        doc = json.loads((folder / "bundle.json").read_text())
+        (folder / "bundle.json").write_text(json.dumps(dict(doc, **changes)))
+        return folder
+
+
+def day(hour: int) -> _dt.datetime:
+    """That hour of one fixed day."""
+    return _dt.datetime(2026, 12, 25, hour, tzinfo=_dt.timezone.utc)

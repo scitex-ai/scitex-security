@@ -144,6 +144,27 @@ def fleet(tmp_path, keys, manifest_doc):
     return {"cfg": cfg, "trust": trust, "store": store, "runtime": runtime}
 
 
+@pytest.fixture
+def hosts(tmp_path, keys):
+    """The two-host fleet of ``_stub_hosts``, with its environment set."""
+    from _stub_hosts import StubFleet, environ
+
+    fleet = StubFleet(tmp_path, keys)
+    with environ(**fleet.env):
+        yield fleet
+
+
+@pytest.fixture
+def worker_missed_it(hosts):
+    """The worker was down during the add and is back now."""
+    from _stub_hosts import day
+
+    hosts.set("worker", "down", "")
+    hosts.add(now=day(9))
+    hosts.clear("worker", "down")
+    return hosts
+
+
 def dummy_sign(keys):
     """A signer with the same contract as _rotate._crypto.sign, using the dummy issuer."""
 

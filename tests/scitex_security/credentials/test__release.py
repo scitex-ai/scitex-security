@@ -7,37 +7,18 @@ sudo, ssh and the verifier.
 
 from __future__ import annotations
 
-import datetime as _dt
+import dataclasses
 import json
 
 import pytest
 from _helpers import raised
-from _stub_hosts import NAME, OWNER, REF, StubFleet, environ, sha
+from _stub_hosts import NAME, OWNER, REF, day, sha
+from conftest import gpg
 
 from scitex_security._rotate._bundle import write_bundle
 from scitex_security._rotate._common import Abort
 from scitex_security._rotate._install import install_all
 from scitex_security._rotate._logic import manifest_plus_one
-from scitex_security.credentials import install_bundle, remove_payloads
-
-
-@pytest.fixture
-def hosts(tmp_path, keys):
-    fleet = StubFleet(tmp_path, keys)
-    with environ(**fleet.env):
-        yield fleet
-
-
-def _finish(hosts, bundle=None, **kw):
-    kw.setdefault("confirm", lambda prompt: "install")
-    return install_bundle(
-        hosts.cfg, bundle or hosts.bundles()[0], signer_available=lambda c: True, **kw
-    )
-
-
-def _day(hour):
-    return _dt.datetime(2026, 12, 25, hour, tzinfo=_dt.timezone.utc)
-
 
 # --- the installer, run for real ---------------------------------------------
 
@@ -85,7 +66,7 @@ def _rotate_install(hosts):
     cipher = encrypt(hosts.keys, "host", b"export A=1\n")
     manifest = manifest_plus_one(json.loads(hosts.base[0]), OWNER, NAME, sha(cipher))
     work = hosts.root / "ctl/runtime/rotate-1"
-    work.mkdir(parents=True)
+    work.mkdir(mode=0o700, parents=True)
     (work / NAME).write_bytes(cipher)
     bundle = write_bundle(
         hosts.cfg,
@@ -116,7 +97,7 @@ def test_a_missed_rotated_payload_can_be_sent_again(hosts):
     _rotate_install(hosts)
     hosts.clear("worker", "refuse")
     # Act
-    rc = _finish(hosts)
+    rc = hosts.finish()
     # Assert
     assert (rc, hosts.pair("ctl") == hosts.pair("worker")) == (0, True)
 
@@ -144,7 +125,7 @@ def test_running_again_completes_an_interrupted_host(hosts):
     hosts.set("worker", "kill-mv", "2")
     hosts.add()
     # Act
-    rc = _finish(hosts)
+    rc = hosts.finish()
     # Assert
     assert (rc, hosts.pair("worker") == hosts.pair("ctl")) == (0, True)
 
@@ -155,7 +136,7 @@ def test_an_interrupted_host_can_still_return_to_its_previous_pair(hosts):
     hosts.add()
     hosts.set("worker", "refuse", NAME)
     # Act
-    rc = _finish(hosts)
+    rc = hosts.finish()
     # Assert
     assert (rc, hosts.pair("worker") == hosts.base) == (1, True)
 
@@ -175,7 +156,7 @@ def test_running_again_completes_an_interrupted_controller(hosts):
     hosts.set("ctl", "kill-mv", "2")
     hosts.add()
     # Act
-    rc = _finish(hosts)
+    rc = hosts.finish()
     # Assert
     assert (rc, NAME in hosts.names("ctl") & hosts.names("worker")) == (0, True)
 
@@ -216,15 +197,6 @@ def test_no_other_host_is_changed_after_the_controller_failed(hosts):
     )
 
 
-@pytest.fixture
-def worker_missed_it(hosts):
-    """The worker was down during the add and is back now."""
-    hosts.set("worker", "down", "")
-    hosts.add(now=_day(9))
-    hosts.clear("worker", "down")
-    return hosts
-
-
 def test_the_report_names_each_hosts_manifest_and_the_command(hosts, capfd):
     # Arrange
     hosts.set("worker", "refuse", NAME)
@@ -244,7 +216,7 @@ def test_the_kept_bundle_reaches_the_host_that_missed_it(worker_missed_it):
     # Arrange
     hosts = worker_missed_it
     # Act
-    rc = _finish(hosts)
+    rc = hosts.finish()
     # Assert
     assert (rc, hosts.pair("worker") == hosts.pair("ctl")) == (0, True)
 
@@ -252,10 +224,10 @@ def test_the_kept_bundle_reaches_the_host_that_missed_it(worker_missed_it):
 def test_sending_the_bundle_again_changes_nothing(worker_missed_it):
     # Arrange
     hosts = worker_missed_it
-    _finish(hosts)
+    hosts.finish()
     before = hosts.pair("worker")
     # Act
-    rc = _finish(hosts, confirm=lambda prompt: "must not be asked")
+    rc = hosts.finish(confirm=lambda prompt: "must not be asked")
     # Assert
     assert (rc, hosts.pair("worker") == before) == (0, True)
 
@@ -264,7 +236,7 @@ def test_a_dry_run_sends_nothing(worker_missed_it):
     # Arrange
     hosts = worker_missed_it
     # Act
-    _finish(hosts, dry_run=True)
+    hosts.finish(dry_run=True)
     # Assert
     assert hosts.pair("worker") == hosts.base
 
@@ -274,7 +246,7 @@ def test_a_host_that_is_still_down_is_reported_as_unfinished(hosts):
     hosts.set("worker", "down", "")
     hosts.add()
     # Act
-    rc = _finish(hosts)
+    rc = hosts.finish()
     # Assert
     assert rc == 1
 
@@ -282,11 +254,11 @@ def test_a_host_that_is_still_down_is_reported_as_unfinished(hosts):
 def test_two_missed_bundles_are_sent_one_after_the_other(hosts):
     # Arrange
     hosts.set("worker", "down", "")
-    hosts.add(now=_day(9))
-    hosts.add("second.gpg", now=_day(10))
+    hosts.add(now=day(9))
+    hosts.add("second.gpg", now=day(10))
     hosts.clear("worker", "down")
     # Act
-    rcs = [_finish(hosts, b) for b in hosts.bundles()]
+    rcs = [hosts.finish(b) for b in hosts.bundles()]
     # Assert
     assert (rcs, hosts.pair("worker") == hosts.pair("ctl")) == ([0, 0], True)
 
@@ -294,11 +266,11 @@ def test_two_missed_bundles_are_sent_one_after_the_other(hosts):
 def test_a_bundle_is_not_sent_to_a_host_with_an_unrelated_manifest(hosts):
     # Arrange -- the worker missed the first bundle; only the second is sent
     hosts.set("worker", "down", "")
-    hosts.add(now=_day(9))
-    hosts.add("second.gpg", now=_day(10))
+    hosts.add(now=day(9))
+    hosts.add("second.gpg", now=day(10))
     hosts.clear("worker", "down")
     # Act
-    rc = _finish(hosts, hosts.bundles()[1])
+    rc = hosts.finish(hosts.bundles()[1])
     # Assert
     assert (rc, hosts.pair("worker") == hosts.base) == (1, True)
 
@@ -306,10 +278,10 @@ def test_a_bundle_is_not_sent_to_a_host_with_an_unrelated_manifest(hosts):
 def test_a_bundle_the_controller_never_had_is_refused(hosts):
     # Arrange -- the first add failed on the controller, a later one succeeded
     hosts.set("ctl", "refuse", NAME)
-    hosts.add(now=_day(9))
-    hosts.add("second.gpg", now=_day(10))
+    hosts.add(now=day(9))
+    hosts.add("second.gpg", now=day(10))
     # Act
-    error = raised(_finish, hosts, hosts.bundles()[0])
+    error = raised(hosts.finish, hosts.bundles()[0])
     # Assert
     assert "does not fit" in str(error)
 
@@ -323,7 +295,7 @@ def test_a_changed_bundle_is_refused(worker_missed_it):
     (path.parent / "manifest.json").write_bytes(manifest)
     path.write_text(json.dumps(dict(doc, manifest_sha256=doc["base_sha256"])))
     # Act
-    error = raised(_finish, hosts)
+    error = raised(hosts.finish)
     # Assert
     assert "not signed" in str(error)
 
@@ -332,7 +304,7 @@ def test_a_new_entry_is_not_sent_without_the_typed_word(worker_missed_it):
     # Arrange
     hosts = worker_missed_it
     # Act
-    error = raised(_finish, hosts, yes=True)
+    error = raised(hosts.finish, yes=True)
     # Assert
     assert isinstance(error, Abort)
 
@@ -358,16 +330,8 @@ def test_two_adds_on_one_day_then_remove(hosts):
     # Arrange
     names = ["backup.nas.gpg", "backup.s3.gpg"]
     # Act
-    rcs = [hosts.add(n, now=_day(h)) for n, h in zip(names, (9, 10))]
-    rcs.append(
-        remove_payloads(
-            hosts.cfg,
-            names[:1],
-            yes=True,
-            sign=_signer(hosts),
-            now=_day(11),
-        )
-    )
+    rcs = [hosts.add(n, now=day(h)) for n, h in zip(names, (9, 10))]
+    rcs.append(hosts.remove(names[0], now=day(11)))
     # Assert
     assert (rcs, hosts.names("worker") & set(names)) == ([0, 0, 0], {names[1]})
 
@@ -381,13 +345,26 @@ def test_an_added_entry_can_be_approved_again(hosts):
     assert (rc, hosts.pair("worker") == hosts.pair("ctl")) == (0, True)
 
 
-def _signer(hosts):
-    from conftest import dummy_sign
-
-    return dummy_sign(hosts.keys)
-
-
 # --- the base must be signed --------------------------------------------------------
+
+
+def test_a_base_signed_by_another_issuer_is_refused_with_the_way_out(hosts):
+    # Arrange
+    other = gpg(hosts.keys["base"] / "other", "--detach-sign", data=hosts.base[0])
+    (hosts.root / "ctl/trust/manifest.json.sig").write_bytes(other)
+    # Act
+    error = raised(hosts.approve)
+    # Assert
+    assert "sign the installed manifest again" in str(error)
+
+
+def test_a_missing_gpgv_stops_the_command_with_its_name(hosts):
+    # Arrange
+    hosts.cfg = dataclasses.replace(hosts.cfg, gpgv="/nonexistent/gpgv")
+    # Act
+    error = raised(hosts.approve)
+    # Assert
+    assert (type(error), "/nonexistent/gpgv" in str(error)) == (Abort, True)
 
 
 @pytest.mark.parametrize("change", ["add", "approve", "remove"])
@@ -399,9 +376,7 @@ def test_a_base_with_an_extra_entry_is_refused(hosts, change):
     call = {
         "add": hosts.add,
         "approve": hosts.approve,
-        "remove": lambda: remove_payloads(
-            hosts.cfg, ["owner@example.org.gpg"], yes=True, sign=_signer(hosts)
-        ),
+        "remove": lambda: hosts.remove(OWNER),
     }[change]
     # Act
     error = raised(call)
