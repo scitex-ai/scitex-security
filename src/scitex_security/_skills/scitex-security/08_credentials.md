@@ -98,25 +98,18 @@ The checks of `approve`, and in addition:
 scitex-security credentials put owner@example.org.gpg info@example.org.gpg
 ```
 
-- Before anything is asked, every host must answer and hold the
-  controller's manifest.
-- `--without HOST` leaves out a laptop that is switched off. Bring it up to
-  date later: one `install-bundle` per entry, oldest first.
-- Each value is typed twice and tested once (IMAP login and logout). A
-  refused value is asked for again. After two refusals in the run nothing
-  more is tested, because a provider may lock the address; the values
-  accepted so far can still be installed.
-- `install` is typed once. Then each entry gets its own signed manifest.
-  The first host that fails stops the run, and the entries not started are
-  named.
-- Ctrl-C or a closed window does not stop the installation half way.
-- At the end one directory holds the new encrypted files, for one PR.
-- Exit 0: all installed. 1: one was left out, or a host failed. 2: nothing
-  signed.
-- The configured reference payload cannot approve itself: put it with
-  `--reference OTHER`, in a run of its own.
-- The new ciphertext reaches the hosts' stores with the dotfiles PR. Until
-  a host has pulled it, its verifier refuses these entries.
+- First every host must answer and hold the controller's manifest.
+  `--without HOST` leaves out one that is off; later it needs one
+  `install-bundle` per entry, oldest first.
+- Each value is typed twice and tested once (IMAP). A refused one is asked
+  for again; after two refusals nothing more is tested, because a provider
+  may lock the address. Accepted values can still be installed.
+- After `install`, Ctrl-C does not stop it half way. Each entry gets its own
+  signed manifest; the first host that fails stops the run.
+- One directory then holds the new encrypted files for the dotfiles PR.
+  Until a host has pulled it, its verifier refuses these entries.
+- Exit 0: all installed. 1: one left out, or a host failed. 2: nothing signed.
+- The reference payload needs `--reference OTHER`, in a run of its own.
 
 ## When a host fails
 
