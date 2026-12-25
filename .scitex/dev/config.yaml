@@ -8,3 +8,6 @@ audit:
       # Codecov's documented location for the project's codecov.yml
       # is the repo root; see 02_package_11_ci-and-codecov.md.
       - codecov.yml
+      # setuptools reads it only from the root; it puts
+      # .scitex/dev/cli-audit-dict.yaml into the source archive.
+      - MANIFEST.in

@@ -1,0 +1,2 @@
+# The wheel is built from the source archive, so it has to carry this file.
+include .scitex/dev/cli-audit-dict.yaml
