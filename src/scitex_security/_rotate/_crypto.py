@@ -14,6 +14,7 @@ import getpass
 import json
 import os
 import re
+import shutil
 import termios
 import urllib.error
 import urllib.request
@@ -37,13 +38,7 @@ def expand(path: str) -> Path:
     return Path(path).expanduser()
 
 
-def read_value(names) -> str:
-    """Read the new value from ONE hidden prompt on the controlling terminal.
-
-    Never argv, environment, a file or a pipe: without a usable
-    ``/dev/tty`` (or if getpass would fall back to an echoing stream) the
-    rotation aborts.
-    """
+def _need_terminal() -> None:
     try:
         fd = os.open(_TTY, os.O_RDWR | os.O_NOCTTY)
     except OSError:
@@ -51,18 +46,34 @@ def read_value(names) -> str:
             "no controlling terminal; the value is read from a hidden prompt only"
         ) from None
     os.close(fd)
-    CHANNEL.request(EVENT_READY_FOR_SECRET)
+
+
+def read_hidden(prompt: str) -> str:
+    """Read one value from a hidden prompt on the controlling terminal.
+
+    Never argv, environment, a file or a pipe: without a usable
+    ``/dev/tty`` (or if getpass would fall back to an echoing stream) it
+    aborts.
+    """
+    _need_terminal()
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
             # audit-cli: interactive-ok -- operator decision: the value comes ONLY from a hidden prompt
-            value = getpass.getpass(f"New value for {','.join(names)} (input hidden): ")
+            value = getpass.getpass(prompt)
         except getpass.GetPassWarning:
             raise Abort("terminal cannot hide input; nothing read") from None
     value = value.strip("\r\n")
     if not value:
         raise Abort("empty value")
     return value
+
+
+def read_value(names) -> str:
+    """Read the new value of a rotation from one hidden prompt (:func:`read_hidden`)."""
+    _need_terminal()
+    CHANNEL.request(EVENT_READY_FOR_SECRET)
+    return read_hidden(f"New value for {','.join(names)} (input hidden): ")
 
 
 def read_confirmation(prompt: str) -> str:
@@ -249,7 +260,12 @@ def installed_manifest(cfg: RotateSettings) -> dict:
 
 
 def signer_available(cfg: RotateSettings) -> bool:
-    """Whether the controller-only issuer secret key is usable (non-interactive sudo)."""
+    """Whether the controller-only issuer secret key is usable (non-interactive sudo).
+
+    A machine without ``sudo`` cannot reach the key, so the answer is no.
+    """
+    if shutil.which("sudo", path=safe_env(_home())["PATH"]) is None:
+        return False
     proc = run(
         [
             "sudo",

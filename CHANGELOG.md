@@ -7,6 +7,23 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-26
+
+### Added
+
+- `credentials put` takes several payloads and asks for the values itself: typed twice, hidden, each tested once at
+  the mail server, then `install` typed once for the list. It asks nothing while a host does not answer or holds
+  another manifest (`--without HOST` leaves one out), asks again for a refused value, and tests nothing more after
+  two refusals, before a provider locks the address. The new encrypted files end up in one directory for one PR.
+  `--value-stdin` still works for one payload; `--yes` now needs it.
+- `credentials put --reference PAYLOAD`: the configured reference payload can get a new value too, compared with
+  another entry.
+
+### Fixed
+
+- `credentials approve --dry-run` and `put --dry-run` on a machine without `sudo` say that the issuer key is not
+  available. They ended with "cannot run sudo".
+
 ## [0.13.2] - 2026-12-25
 
 ### Fixed
