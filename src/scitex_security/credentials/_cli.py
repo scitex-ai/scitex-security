@@ -184,36 +184,92 @@ def _run_checks(results, servers, protocol, login, value):
 
 
 @credentials_group.command("put")
-@click.argument("payload")
+@click.argument("payloads", nargs=-1, required=True)
 @click.option(
     "--value-stdin",
     is_flag=True,
-    required=True,
-    help="Required: read the new value from stdin (never argv).",
+    help="Read the value of ONE payload from stdin instead of asking for it.",
+)
+@click.option(
+    "--reference",
+    default=None,
+    metavar="PAYLOAD",
+    help="Compare recipients with this entry (needed to put the configured reference payload itself).",
+)
+@click.option(
+    "--without",
+    multiple=True,
+    metavar="HOST",
+    help="Do not contact this host, e.g. a laptop that is off (repeatable; typed values only).",
+)
+@click.option(
+    "--no-check", is_flag=True, help="Do not test typed values at the mail server."
 )
 @click.option("--dry-run", is_flag=True, help="Encrypt and check; sign nothing.")
-@click.option("--yes", is_flag=True, help="Skip the typed 'install' (logged).")
+@click.option(
+    "--yes", is_flag=True, help="With --value-stdin: skip the typed 'install' (logged)."
+)
 @_CONFIG
-def put_cmd(payload, value_stdin, dry_run, yes, config_path) -> None:
-    """Encrypt a new value for PAYLOAD (from stdin) to the fleet and approve it fleet-wide.
+def put_cmd(
+    payloads, value_stdin, reference, without, no_check, dry_run, yes, config_path
+) -> None:
+    """Encrypt new values for PAYLOADS to the fleet and approve them fleet-wide.
+
+    Without --value-stdin each value is typed twice on the terminal, hidden,
+    and tested at the mail server (login and logout, nothing sent); then
+    'install' is typed once for the whole list.
 
     \b
     Example:
+      $ scitex-security credentials put owner@example.org.gpg info@example.org.gpg
       $ ... | scitex-security credentials put owner@example.org.gpg --value-stdin --dry-run
     """
     from ._mutate import put_value, read_value_stdin
+    from ._put_many import put_values, usable_names
 
+    if value_stdin and len(payloads) != 1:
+        raise click.UsageError("--value-stdin carries the value of exactly one PAYLOAD")
+    if value_stdin and (no_check or without):
+        raise click.UsageError("--no-check and --without are for typed values only")
+    if yes and not value_stdin:
+        raise click.UsageError("--yes needs --value-stdin; 'install' is typed here")
     cfg = _settings(config_path)
+    check = None if value_stdin or no_check else _mail_check(config_path)
     _common.CHANNEL = _PlainChannel()
+    value = None
     try:
-        value = read_value_stdin(click.get_binary_stream("stdin"))
-        status = put_value(cfg, payload, value, dry_run=dry_run, yes=yes)
+        if value_stdin:
+            value = read_value_stdin(click.get_binary_stream("stdin"))
+            cfg = usable_names(cfg, payloads, reference)
+            status = put_value(cfg, payloads[0], value, dry_run=dry_run, yes=yes)
+        else:
+            status = put_values(
+                cfg,
+                payloads,
+                check=check,
+                reference=reference,
+                without=without,
+                dry_run=dry_run,
+            )
     except _common.Abort as exc:
         click.echo(f"ABORT: {exc}", err=True)
         raise SystemExit(2) from None
     finally:
         value = None
     raise SystemExit(status)
+
+
+def _mail_check(config_path):
+    """``(payload, value) -> results`` at the servers of ``credentials_check``."""
+    servers = config_section(load_config(config_path), "credentials_check")
+
+    def check(payload, value):
+        results = []
+        login = payload[:-4] if payload.endswith(".gpg") else payload
+        _run_checks(results, servers, "imap", login, value)
+        return results
+
+    return check
 
 
 @credentials_group.command("remove")

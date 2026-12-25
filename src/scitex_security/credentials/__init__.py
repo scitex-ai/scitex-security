@@ -19,6 +19,8 @@ Rotation
     by the pinned issuer, installed on every host).
     :func:`install_bundle` / ``credentials install-bundle``: send a kept,
     already signed bundle to the hosts that miss it after a failure.
+    :func:`put_value` / :func:`put_values` / ``credentials put``: new
+    values, typed hidden and tested at the mail server, one ``install`` for the list.
     ``credentials rotate``: type a new value for a shell payload (the
     ``rotate-credential`` flow).
 
@@ -50,6 +52,7 @@ from ._layout import (
     trust_link_state,
 )
 from ._mutate import manifest_without, put_value, read_value_stdin, remove_payloads
+from ._put_many import ask_values, hosts_behind, put_values
 from ._release import install_bundle, log_decision
 from ._status import StatusRow, local_status, parse_probe, remote_probe, rows_from
 
@@ -62,10 +65,12 @@ __all__ = [
     "StatusRow",
     "add_ciphertext",
     "approve_ciphertext",
+    "ask_values",
     "check_ciphertext",
     "check_imap",
     "check_smtp",
     "decrypts_cleanly",
+    "hosts_behind",
     "install_bundle",
     "local_status",
     "log_decision",
@@ -75,6 +80,7 @@ __all__ = [
     "manifest_replace_hash",
     "manifest_without",
     "put_value",
+    "put_values",
     "read_value_stdin",
     "remove_payloads",
     "migration_plan",
