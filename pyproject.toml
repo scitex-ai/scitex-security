@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scitex-security"
-version = "0.13.1"
+version = "0.13.2"
 description = "Unified security scanning for the SciTeX ecosystem: bandit + shellcheck + pip-audit + GitHub alerts (Dependabot, secret scanning, code scanning) in one orchestrator, plus a look-alike (typosquat / homograph) domain watch"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -66,6 +66,9 @@ Documentation = "https://scitex-security.readthedocs.io"
 
 [project.scripts]
 scitex-security = "scitex_security.cli:main"
+
+[tool.setuptools.cmdclass]
+build_py = "scitex_security._build_cli_data.BuildCliData"
 
 [tool.setuptools.packages.find]
 where = ["src"]
