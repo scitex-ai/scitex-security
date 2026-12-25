@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-25
+
+### Fixed
+
+- The wheel carries the CLI audit dictionary (`scitex_security/_cli_audit_dict.yaml`), so the audit of the umbrella `scitex`
+  knows that `credentials add` has no `--yes` on purpose. No command changed.
+
 ## [0.13.1] - 2026-12-25
 
 0.13.0 was tagged but never published.
