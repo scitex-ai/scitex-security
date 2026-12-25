@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-26
+
 ### Added
 
 - `credentials put` takes several payloads and asks for the values itself: typed twice, hidden, each tested once at
