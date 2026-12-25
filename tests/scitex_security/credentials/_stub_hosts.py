@@ -23,6 +23,8 @@ import shutil
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
+
 from conftest import dummy_sign, encrypt, gpg
 
 from scitex_security._rotate._settings import settings_from_mapping
@@ -108,6 +110,9 @@ class StubFleet:
     """Hosts ``worker`` and ``ctl`` (the controller, listed last on purpose)."""
 
     def __init__(self, root: Path, keys):
+        if not Path("/usr/bin/python3").exists():
+            # The installer runs under it; the PR test matrix has it.
+            pytest.skip("no /usr/bin/python3 in this environment")
         self.root, self.keys = root, keys
         self.bin = root / "bin"
         self.bin.mkdir()
