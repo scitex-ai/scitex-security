@@ -27,7 +27,7 @@ from _use_upstream import TOKEN, contains_token, http_policy, upstreams  # noqa:
 
 from scitex_security.secret._grant_channel import notice_data
 from scitex_security.secret._grant_mail import compose
-from scitex_security.secret._use_http import Limits, forward, pin_address
+from scitex_security.secret._use_http import Limits, forward, pin_addresses
 from scitex_security.secret._use_http_check import check_request
 from scitex_security.secret._use_policy import parse_policy, policy_path
 
@@ -466,7 +466,7 @@ def test_non_public_addresses_are_refused(addresses):
     # Arrange
     resolve = _resolver(*addresses)
     # Act
-    message = message_of(pin_address, "api.example.org", 443, (), resolve)
+    message = message_of(pin_addresses, "api.example.org", 443, (), resolve)
     # Assert
     assert "non-public" in message
 

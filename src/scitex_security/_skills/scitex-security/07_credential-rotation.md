@@ -37,13 +37,19 @@ scitex-security rotate-credential bash-config-<24hex>.gpg GH_TOKEN,GITHUB_TOKEN
 - Candidate manifest = installed manifest + exactly one entry. Python
   checks this before signing, and each host's installer checks it again
   before installing.
-- Nothing is signed until the operator types `install`. `--dry-run` stops
+- Nothing is signed until the operator types `install` on the terminal
+  (never read from a pipe). `--dry-run` stops
   before signing and removes its temporary directory.
 - Every configured host is probed first. A host without the trust dir or
   verifier is reported `SKIPPED (...)`. `skipped_hosts` are reported with
-  their configured reason. If any host fails, no PR is opened.
+  their configured reason. If any host fails, no PR is opened; the
+  signed bundle is kept, and `credentials install-bundle DIR` sends it to
+  the hosts that miss it (see page 08). The PR is then opened by hand.
 
 ## Config (`rotate_credential:`; required keys have no default)
+
+Not from a project's `.scitex/security/config.yaml`: the trust settings
+must come from the user's file, `--config` or `$SCITEX_SECURITY_CONFIG`.
 
 ```yaml
 rotate_credential:

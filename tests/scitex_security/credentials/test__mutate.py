@@ -8,7 +8,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import RecordingInstall, dummy_sign, encrypt
+from conftest import RecordingInstall, dummy_sign, encrypt, install_manifest
 
 from scitex_security._rotate._common import Abort
 from scitex_security._rotate._install import DELTA_CHECK
@@ -52,9 +52,9 @@ def test_manifest_without_drops_only_the_named_entries(manifest_doc):
     before = set(manifest_doc["payloads"])
     # Act
     after = set(
-        json.loads(manifest_without(manifest_doc, [NAME], "g2", ("email_value",)))[
-            "payloads"
-        ]
+        json.loads(
+            manifest_without(manifest_doc, [NAME], "2026-12-25-new", ("email_value",))
+        )["payloads"]
     )
     # Assert
     assert before - after == {NAME}
@@ -63,8 +63,8 @@ def test_manifest_without_drops_only_the_named_entries(manifest_doc):
 @pytest.mark.parametrize(
     "names,generation",
     [
-        (["bash-config-0123456789abcdef01234567.gpg"], "g2"),
-        (["missing@example.org.gpg"], "g2"),
+        (["bash-config-0123456789abcdef01234567.gpg"], "2026-12-25-new"),
+        (["missing@example.org.gpg"], "2026-12-25-new"),
         ([NAME], "2026-11-27-old"),
     ],
     ids=["shell-config", "missing", "same-generation"],
@@ -92,7 +92,7 @@ def _host_rule(tmp_path, installed, candidate, name):
 def test_host_rule_accepts_exactly_the_removal(manifest_doc, tmp_path):
     # Arrange
     candidate = json.loads(
-        manifest_without(manifest_doc, [NAME], "g2", ("email_value",))
+        manifest_without(manifest_doc, [NAME], "2026-12-25-new", ("email_value",))
     )
     # Act
     rc = _host_rule(tmp_path, manifest_doc, candidate, NAME)
@@ -104,7 +104,10 @@ def test_host_rule_refuses_an_unannounced_removal(manifest_doc, tmp_path):
     # Arrange
     candidate = json.loads(
         manifest_without(
-            manifest_doc, [NAME, "ref@example.org.gpg"], "g2", ("email_value",)
+            manifest_doc,
+            [NAME, "ref@example.org.gpg"],
+            "2026-12-25-new",
+            ("email_value",),
         )
     )
     # Act
@@ -166,7 +169,7 @@ def test_second_same_day_removal_gets_a_new_generation(fleet, keys, manifest_doc
     )
     doc = json.loads((first.calls[0]["work"] / "manifest.json").read_text())
     doc["payloads"][NAME] = manifest_doc["payloads"][NAME]
-    (fleet["trust"] / "manifest.json").write_text(json.dumps(doc))
+    install_manifest(fleet["trust"], keys, json.dumps(doc).encode())
     second = RecordingInstall()
     # Act
     rc = _remove(
@@ -230,6 +233,20 @@ def test_put_never_writes_the_value(fleet, keys):
         if p.is_file() and b"brand-new-value-8812" in p.read_bytes()
     ]
     assert leaked == []
+
+
+def test_put_refuses_a_base_manifest_with_a_wrong_signature(fleet, keys):
+    # Arrange
+    path = fleet["trust"] / "manifest.json"
+    path.write_bytes(path.read_bytes() + b"\n")
+    call = lambda: put_value(  # noqa: E731
+        fleet["cfg"], NAME, "v", yes=True, encrypt=_fake_encrypt(keys)
+    )
+    # Act
+    expected = Abort
+    # Assert
+    with pytest.raises(expected, match="not signed"):
+        call()
 
 
 def test_put_refuses_an_entry_that_is_not_approvable(fleet, keys):

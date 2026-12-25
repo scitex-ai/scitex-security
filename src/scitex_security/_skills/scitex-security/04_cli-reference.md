@@ -16,16 +16,29 @@ scitex-security --help
 | `scitex-security check <repo>` | Check Dependabot / CodeQL / secret-scanning alerts |
 | `scitex-security check <repo> --save` | Save report to `~/.scitex/security/runtime/` |
 | `scitex-security show-latest` | Print most recent saved report |
+| `scitex-security host check [--json]` | This Ubuntu/Debian machine, read only: repaired kernel running or only installed, restart due, security updates waiting; exit 0 good, 1 something to do, 2 not determined |
 | `scitex-security domains list-candidates <domain>` | List generated look-alike names (offline) |
 | `scitex-security domains watch <domain>...` | Probe look-alikes; report; exit 1 on new events |
 | `scitex-security domains watch <domain>... --notify` | Also mail new events (scitex-notification `ops` profile) |
 | `scitex-security redact SOURCE` | Mask secrets in a file or `-` (stdin) (gitleaks + exact credential env values) |
 | `scitex-security redact - --hook claude-post-tool-use` | Claude Code PostToolUse hook: emit `updatedToolOutput` |
 | `scitex-security rotate-credential PAYLOAD VARS [--dry-run]` | Operator-run rotation inside a signed encrypted payload |
+| `scitex-security credentials status [NAMES] [--hosts] [--json]` | Store copy vs signed manifest vs committed copy, by hash |
+| `scitex-security credentials check PAYLOAD [--protocol imap\|smtp\|both] [--value-stdin]` | Login-only test of a stored mailbox credential |
+| `scitex-security credentials add PAYLOAD --ciphertext F --sha256 H [--kind K] [--dry-run]` | Add a NEW encrypted payload to the signed manifest (`install` typed on a terminal, always) |
+| `scitex-security credentials approve PAYLOAD --ciphertext F --sha256 H [--dry-run] [--yes]` | Approve a new ciphertext of an existing payload fleet-wide |
+| `scitex-security credentials put PAYLOAD --value-stdin [--dry-run] [--yes]` | Encrypt a new value from stdin and approve it |
+| `scitex-security credentials remove PAYLOAD... [--dry-run] [--yes]` | Drop entries from the signed manifest |
+| `scitex-security credentials install-bundle DIR [--dry-run] [--yes]` | Send a kept signed bundle to the hosts that miss it |
+| `scitex-security credentials rotate PAYLOAD VARS [--dry-run]` | Same as `rotate-credential` |
+| `scitex-security credentials tidy-history [--dry-run]` | Move legacy trust backups into `history/` on every host |
+| `scitex-security credentials migrate-layout --dry-run [--json]` | Plan the move to `$SCITEX_SECURITY_HOME/{store,runtime}` |
 | `scitex-security secret encrypt -t NAME.gpg [-f FILE]` | Store a secret (stdin / 0600 file / hidden prompt) for every recipient host |
 | `scitex-security secret decrypt -t TARGET [-y] [-o FILE \| --force-tty]` | Print the secret byte-exact (stdout) or write a fresh 0600 file |
 | `scitex-security secret list [PATTERN] [-a]` | List store targets (stderr) |
 | `scitex-security secret list-recipients` | Recipient hosts and fingerprints |
+| `scitex-security password make [--length N] [--count N] [--classes C,..] [--symbols S] [--json]` | Random passwords (`secrets`), one per line; entropy on stderr |
+| `scitex-security password show-rules [--json]` | Generation rules: classes, defaults, limits |
 | `scitex-security secret encrypt --restricted -t NAME.gpg [--replace]` | Store a restricted secret (keeper key only; no host key) |
 | `scitex-security secret request NAME --reason TEXT [--ttl 30m]` | Ask the operator for a restricted secret; stdout is the grant id |
 | `scitex-security secret grant-status [--all] [--everyone] [--json]` | Grants and the time left (reads the operator's answers first) |

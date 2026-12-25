@@ -13,12 +13,13 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, List, Mapping, Optional, Sequence
+from typing import Any, Mapping, Sequence
 
 from . import _crypto as crypto
+from ._bundle import report_unfinished, write_bundle
 from ._common import CHANNEL, EVENT_ABORT, EVENT_CONFIRM, Abort, say, sha256
 from ._dotfiles import open_pr
-from ._install import install_all, render_installer
+from ._install import install_all, is_unfinished
 from ._logic import (
     check_env_diff,
     infer_kind,
@@ -30,14 +31,6 @@ from ._logic import (
     shape_ok,
 )
 from ._settings import RotateSettings, settings_from_dict
-
-#: Files sent to each host; ``None`` is replaced by the new payload name.
-_BUNDLE: List[Optional[str]] = [
-    "manifest.json",
-    "manifest.json.sig",
-    None,
-    "install_on_host.sh",
-]
 
 #: Exact reply the operator must type to sign and install.
 CONFIRM_WORD = "install"
@@ -81,7 +74,8 @@ def _release(
     del old_plain, new_plain, old_env, new_env
     (work / new_name).write_bytes(cipher)
     os.chmod(work / new_name, 0o600)
-    installed = crypto.installed_manifest(cfg)
+    base = crypto.installed_manifest_bytes(cfg)
+    installed = json.loads(base)
     manifest = manifest_plus_one(installed, payload, new_name, sha256(cipher))
     if not manifest_delta_is_plus_one(installed, json.loads(manifest), new_name):
         raise Abort("candidate manifest is not installed + exactly one entry")
@@ -99,15 +93,24 @@ def _release(
         raise Abort("not confirmed; nothing signed or installed")
     sig = crypto.sign(cfg, work, manifest)
     say("manifest.json.sig sha256:", sha256(sig))
-    (work / "install_on_host.sh").write_text(
-        render_installer(cfg, new_name, payload, sha256(manifest), sha256(sig))
+    bundle = write_bundle(
+        cfg,
+        work,
+        mode="add",
+        name=new_name,
+        old_name=payload,
+        reference=payload,
+        base=base,
+        manifest=manifest,
+        sig=sig,
     )
-    os.chmod(work / "install_on_host.sh", 0o600)
-    results = install_all(cfg, work, work.name, [f if f else new_name for f in _BUNDLE])
+    results = install_all(cfg, work, work.name, bundle.files)
     for host, res in results.items():
         say(f"{host}: {res}")
-    if any(r == "FAIL" for r in results.values()):
-        say("Some hosts failed; dotfiles PR not opened. Bundle kept in", work)
+    if is_unfinished(cfg, results):
+        report_unfinished(cfg, work, bundle, results)
+        say("The dotfiles PR was not opened; commit the new payload", new_name)
+        say("from that bundle and point its loader at it by hand.")
         return 1
     open_pr(cfg, payload, new_name, names, work, login, stamp, value)
     say(

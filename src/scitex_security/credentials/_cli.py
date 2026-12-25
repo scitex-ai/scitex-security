@@ -2,49 +2,30 @@
 # -*- coding: utf-8 -*-
 # File: src/scitex_security/credentials/_cli.py
 
-"""``scitex-security credentials {status,check,approve,rotate,migrate-layout}``."""
+"""``scitex-security credentials``: status, check, add, approve, put, remove,
+install-bundle, rotate, tidy-history, migrate-layout."""
 
 from __future__ import annotations
 
 import json
 import subprocess
 from pathlib import Path
-from typing import Optional
 
 import click
 
-from .._config import ConfigError, config_section, load_config
+from .._config import config_section, load_config
 from .._rotate import _common
-
-
-class _PlainChannel(_common.Channel):
-    """Print ``say`` events as plain lines (the rotate worker speaks JSON to its launcher)."""
-
-    def emit(self, event, **fields):  # noqa: D401
-        click.echo(fields.get("text") or fields.get("message") or event)
-
-
-def _settings(config_path: Optional[str]):
-    from .._rotate._launch import RotationConfigError, load_rotate_settings
-
-    try:
-        return load_rotate_settings(config_path)
-    except (RotationConfigError, ConfigError) as exc:
-        raise click.ClickException(str(exc)) from None
-
-
-_CONFIG = click.option(
-    "--config",
-    "config_path",
-    type=click.Path(exists=True, dir_okay=False),
-    default=None,
-    help="scitex-security config.yaml (overrides the config chain).",
-)
+from ._cli_add import add_cmd, install_bundle_cmd
+from ._cli_common import _CONFIG, _PlainChannel, _settings
 
 
 @click.group("credentials")
 def credentials_group() -> None:
-    """Audit (status, check) and rotation (approve, rotate) of the signed credential store."""
+    """The signed credential store: audit (status, check) and changes.
+
+    Changes: add (a new entry), approve and put (a new value), remove,
+    rotate (a shell payload), install-bundle (finish after a failed host).
+    """
 
 
 @credentials_group.command("status")
@@ -82,8 +63,15 @@ def status_cmd(names, all_hosts, as_json, config_path) -> None:
 
     link = trust_link_state(cfg.trust_dir)
     if as_json:
-        click.echo(json.dumps({"trust_link": {"path": str(trust_link()), "state": link},
-                               "rows": [r.as_dict() for r in rows]}, indent=2))
+        click.echo(
+            json.dumps(
+                {
+                    "trust_link": {"path": str(trust_link()), "state": link},
+                    "rows": [r.as_dict() for r in rows],
+                },
+                indent=2,
+            )
+        )
         return
     click.echo(f"trust link {trust_link()} -> {cfg.trust_dir}: {link}")
     for r in rows:
@@ -106,8 +94,11 @@ def status_cmd(names, all_hosts, as_json, config_path) -> None:
 @click.option(
     "--user", default=None, help="Login name (default: PAYLOAD without .gpg)."
 )
-@click.option("--value-stdin", is_flag=True,
-              help="Test the value on stdin instead of the stored one (before putting it).")
+@click.option(
+    "--value-stdin",
+    is_flag=True,
+    help="Test the value on stdin instead of the stored one (before putting it).",
+)
 @_CONFIG
 def check_cmd(payload, protocol, user, value_stdin, config_path) -> None:
     """Log in with a stored mailbox credential and log out; send nothing.
@@ -194,8 +185,12 @@ def _run_checks(results, servers, protocol, login, value):
 
 @credentials_group.command("put")
 @click.argument("payload")
-@click.option("--value-stdin", is_flag=True, required=True,
-              help="Required: read the new value from stdin (never argv).")
+@click.option(
+    "--value-stdin",
+    is_flag=True,
+    required=True,
+    help="Required: read the new value from stdin (never argv).",
+)
 @click.option("--dry-run", is_flag=True, help="Encrypt and check; sign nothing.")
 @click.option("--yes", is_flag=True, help="Skip the typed 'install' (logged).")
 @_CONFIG
@@ -212,7 +207,7 @@ def put_cmd(payload, value_stdin, dry_run, yes, config_path) -> None:
     _common.CHANNEL = _PlainChannel()
     try:
         value = read_value_stdin(click.get_binary_stream("stdin"))
-        status = put_value(cfg, payload, value, dry_run=dry_run, yes=yes, confirm=_prompt)
+        status = put_value(cfg, payload, value, dry_run=dry_run, yes=yes)
     except _common.Abort as exc:
         click.echo(f"ABORT: {exc}", err=True)
         raise SystemExit(2) from None
@@ -238,7 +233,7 @@ def remove_cmd(payloads, dry_run, yes, config_path) -> None:
     cfg = _settings(config_path)
     _common.CHANNEL = _PlainChannel()
     try:
-        status = remove_payloads(cfg, payloads, dry_run=dry_run, yes=yes, confirm=_prompt)
+        status = remove_payloads(cfg, payloads, dry_run=dry_run, yes=yes)
     except _common.Abort as exc:
         click.echo(f"ABORT: {exc}", err=True)
         raise SystemExit(2) from None
@@ -296,7 +291,6 @@ def approve_cmd(
             expected_sha256,
             dry_run=dry_run,
             yes=yes,
-            confirm=_prompt,
         )
     except _common.Abort as exc:
         click.echo(f"ABORT: {exc}", err=True)
@@ -304,9 +298,8 @@ def approve_cmd(
     raise SystemExit(status)
 
 
-def _prompt(text: str) -> str:
-    # audit-cli: interactive-ok -- the operator-required typed `install` confirmation
-    return click.prompt(text, default="", show_default=False)
+credentials_group.add_command(add_cmd)
+credentials_group.add_command(install_bundle_cmd)
 
 
 @credentials_group.command("rotate")

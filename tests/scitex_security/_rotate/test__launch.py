@@ -4,7 +4,7 @@ import os
 import sys
 
 import pytest
-from _helpers import raised
+from _helpers import raised, working_dir
 from click.testing import CliRunner
 
 from scitex_security._redact._core import SECRET_NAME_RE
@@ -84,6 +84,94 @@ def test_missing_rotate_config_is_a_config_error(tmp_path):
     error = raised(load_rotate_settings, config)
     # Assert
     assert isinstance(error, RotationConfigError)
+
+
+TRUST_CONFIG = """rotate_credential:
+  controller: ctl
+  hosts: [ctl]
+  issuer_fingerprint: 0123456789ABCDEF0123456789ABCDEF01234567
+  trust_dir: /somewhere/else
+  github: {dotfiles_repo: owner/dotfiles}
+"""
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    """A repository with its own config; the user scope is an empty directory."""
+    config = tmp_path / "repo" / ".scitex" / "security" / "config.yaml"
+    config.parent.mkdir(parents=True)
+    (tmp_path / "repo" / ".git").mkdir()
+    config.write_text(TRUST_CONFIG)
+    before = {
+        k: os.environ.pop(k, None)
+        for k in ("SCITEX_DIR", "SCITEX_SECURITY_HOME", "SCITEX_SECURITY_CONFIG")
+    }
+    os.environ["SCITEX_DIR"] = str(tmp_path / "user")
+    try:
+        with working_dir(tmp_path / "repo"):
+            yield config
+    finally:
+        del os.environ["SCITEX_DIR"]
+        os.environ.update({k: v for k, v in before.items() if v is not None})
+
+
+def test_project_config_may_not_set_trust(checkout):
+    # Arrange
+    wanted = "may not set trust_dir, issuer_fingerprint"
+    # Act
+    error = raised(load_rotate_settings)
+    # Assert
+    assert wanted in str(error)
+
+
+def test_the_same_file_named_explicitly_is_accepted(checkout):
+    # Arrange
+    expected = "/somewhere/else"
+    # Act
+    cfg = load_rotate_settings(checkout)
+    # Assert
+    assert cfg.trust_dir == expected
+
+
+def test_the_users_own_config_in_a_repository_is_accepted(checkout):
+    # Arrange -- a home directory that is itself a git checkout
+    os.environ["SCITEX_DIR"] = str(checkout.parent.parent)
+    # Act
+    cfg = load_rotate_settings()
+    # Assert
+    assert cfg.trust_dir == "/somewhere/else"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["credentials", "status"],
+        ["credentials", "check", "x.gpg"],
+        ["credentials", "add", "x.gpg", "--ciphertext", __file__, "--sha256", "0" * 64],
+        ["credentials", "approve", "x", "--ciphertext", __file__, "--sha256", "0" * 64],
+        ["credentials", "put", "x.gpg", "--value-stdin"],
+        ["credentials", "remove", "x.gpg"],
+        ["credentials", "install-bundle", os.path.dirname(__file__)],
+        ["credentials", "tidy-history"],
+    ],
+    ids=lambda a: a[1],
+)
+def test_every_credentials_command_refuses_the_project_config(checkout, args):
+    # Arrange
+    runner = CliRunner(env=cli_env())
+    # Act
+    result = runner.invoke(main, args)
+    # Assert
+    assert "is the project configuration" in result.output
+
+
+def test_rotation_refuses_the_project_config(checkout):
+    # Arrange
+    name = "bash-config-" + "0" * 24 + ".gpg"
+    # Act
+    error = raised(rotate_credential, name, "GH_TOKEN", confirm=_never_confirm)
+    # Assert
+    assert "is the project configuration" in str(error)
 
 
 def cli_env(**extra):

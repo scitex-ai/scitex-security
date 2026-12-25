@@ -1,0 +1,7 @@
+# Project-local dictionary for `scitex-dev ecosystem audit-cli` (§1f and §2).
+#
+# An entry matches every leaf of that name. `keeper add` does have --dry-run
+# and --yes, and tests/scitex_security/credentials/test__cli_add.py keeps
+# checking that for every `add` command except `credentials add`.
+verb_exceptions:
+  - add  # why: `credentials add` signs a NEW entry into the trust manifest of every host; the operator decided that this always needs the word `install` typed on a terminal, so a --yes flag must not exist. --dry-run exists.

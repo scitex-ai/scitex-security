@@ -1,8 +1,8 @@
 ---
 name: scitex-security
 description: |
-  [WHAT] GitHub security-alert utilities (Dependabot, secret scanning, code scanning), a bandit/shellcheck/pip-audit sweep, a look-alike (typosquat / IDN homograph) domain watch, secret redaction of agent tool output (gitleaks + exact env values), operator-run credential rotation for signed encrypted payloads, and the GPG password store (`scitex-security secret encrypt|decrypt|list|list-recipients`).
-  [WHEN] Checking open security alerts on GitHub repos, sweeping a repo, watching for impersonation domains of a domain you own, masking secrets in text or agent hook output (`scitex-security redact`), or rotating a credential inside a signed payload (`scitex-security rotate-credential`).
+  [WHAT] GitHub security-alert utilities (Dependabot, secret scanning, code scanning), a bandit/shellcheck/pip-audit sweep, a look-alike (typosquat / IDN homograph) domain watch, secret redaction of agent tool output (gitleaks + exact env values), operator-run credential rotation for signed encrypted payloads, the GPG password store (`scitex-security secret encrypt|decrypt|list|list-recipients`), and a read-only host check (`scitex-security host check`).
+  [WHEN] Asking whether a machine runs its repaired kernel, needs a restart or has security updates waiting, checking open security alerts on GitHub repos, sweeping a repo, watching for impersonation domains of a domain you own, masking secrets in text or agent hook output (`scitex-security redact`), or rotating a credential inside a signed payload (`scitex-security rotate-credential`).
   [HOW] `from scitex_security import check_github_alerts` or `scitex-security --help`.
 primary_interface: python
 interfaces:
@@ -37,7 +37,7 @@ signatures.
 - [05_domain-watch.md](05_domain-watch.md) — look-alike domain watch (typos, homoglyphs, TLD swaps; DNS/MX, CT, RDAP; alerts)
 - [06_secret-redaction.md](06_secret-redaction.md) — `redact`: gitleaks + exact credential env values; Claude Code PostToolUse hook mode
 - [07_credential-rotation.md](07_credential-rotation.md) — operator-run `rotate-credential` for signed encrypted payloads
-- [08_credentials.md](08_credentials.md) — `credentials status/check` (audit) and `approve/rotate` (rotation); `migrate-layout`
+- [08_credentials.md](08_credentials.md) — `credentials status/check` (audit), `add/approve/put/remove/rotate` (changes), `install-bundle` (finish after a failed host); `migrate-layout`
 - [09_password-store.md](09_password-store.md) — `secret encrypt/decrypt/list/list-recipients`: GPG store to every host, byte-exact stdout contract
 - [10_secret-grants.md](10_secret-grants.md) — just-in-time grants: restricted secrets, `secret request/grant-status/read-granted/revoke`, the keeper, approval channels, audit
 - [11_secret-grant-keeper.md](11_secret-grant-keeper.md) — running the grant keeper: `serve-grants`, the `relay-grants --client` forced command, roles, the `mail` and `command` approval channels
@@ -46,6 +46,8 @@ signatures.
 - [14_grant-history.md](14_grant-history.md) — verified audit history export for operators
 - [15_grant-wait.md](15_grant-wait.md) — waiting for an answer: `secret grant-wait`, `request --wait`, exit codes
 - [16_secret-exec.md](16_secret-exec.md) — THE way to use a borrowed secret: `secret exec NAME -- CMD`, the GitHub recipe, fail-loud refusals, `keeper configure`
+- [17_password-generator.md](17_password-generator.md) — `password make|show-rules` and `scitex_security.password`: random passwords from `secrets`, classes, limits, entropy
+- [18_host-check.md](18_host-check.md) — `host check`: does this Ubuntu/Debian machine run its repaired kernel, is a restart due, which security updates wait
 
 ### Configuration (20–29)
 - [20_env-vars.md](20_env-vars.md) — environment variables

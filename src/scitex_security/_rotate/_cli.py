@@ -63,8 +63,8 @@ def rotate_credential_cmd(
 
     \b
     Fleet facts come from the `rotate_credential` section of the config:
-      --config -> $SCITEX_SECURITY_CONFIG -> <project>/.scitex/security/config.yaml
-               -> ~/.scitex/security/config.yaml
+      --config -> $SCITEX_SECURITY_CONFIG -> ~/.scitex/security/config.yaml
+    A project's .scitex/security/config.yaml may not set the trust settings.
 
     \b
     Example:

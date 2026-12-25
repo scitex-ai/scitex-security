@@ -116,6 +116,18 @@ for report in result["reports"]:
 
 Daily systemd user units: [`examples/systemd/`](examples/systemd/).
 
+## Host check
+
+Is this Ubuntu or Debian machine running its repaired kernel, or is it only
+installed? Which security updates wait, and since when is a restart due? Reads
+only: no root, no network.
+
+```bash
+scitex-security host check   # exit 0 good, 1 something to do, 2 could not be determined
+```
+
+See the `18_host-check` skill for what it covers and what not.
+
 ## Password store
 
 A GPG store encrypted to every recipient host's public key. stdout is the

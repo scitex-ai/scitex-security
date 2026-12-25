@@ -16,10 +16,10 @@ one host): no value is typed. Before anything is signed:
 * the candidate differs from the installed manifest in exactly that
   entry's hash plus a new ``generation`` (the rule every host re-checks).
 
-Then a typed ``install`` (or ``--yes``, logged as such) signs it with the
-pinned issuer and installs it on every configured host; each host rolls
-back if the reference payload stops verifying. Every decision is
-appended to a 0600 log with names and hashes only.
+Then ``install``, typed on the terminal (or ``--yes``, logged as such),
+signs it with the pinned issuer and installs it on every configured host;
+each host rolls back if the new or the reference payload does not verify.
+Every decision is appended to a 0600 log with names and hashes only.
 """
 
 from __future__ import annotations
@@ -33,10 +33,11 @@ from typing import Callable, Mapping, Optional
 
 from .._rotate import _crypto as crypto
 from .._rotate._common import Abort, run, say, sha256
-from .._rotate._install import install_all, render_installer
+from .._rotate._install import install_all
+from .._rotate._logic import next_stamp
 from .._rotate._settings import RotateSettings
+from ._release import confirm_install, log_decision, sign_and_install
 
-CONFIRM_WORD = "install"
 _SHA_RE = re.compile(r"[0-9a-f]{64}")
 
 
@@ -145,16 +146,6 @@ def check_ciphertext(
     )
 
 
-def log_decision(path: "str | os.PathLike[str]", record: Mapping) -> None:
-    """Append one JSON line to a 0600 log in a 0700 directory (no values, symlinks refused)."""
-    path = Path(path).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as stream:
-        stream.write(json.dumps(dict(record), sort_keys=True) + "\n")
-    os.chmod(path, 0o600)
-
-
 def approve_ciphertext(
     cfg: RotateSettings,
     name: str,
@@ -178,11 +169,12 @@ def approve_ciphertext(
     reference = (crypto.expand(cfg.payload_dir) / cfg.reference_payload).read_bytes()
     home = gnupghome or os.environ.get("GNUPGHOME", str(Path.home() / ".gnupg"))
     check_ciphertext(name, cipher, expected_sha256, reference, home)
-    installed = crypto.installed_manifest(cfg)
+    base = crypto.installed_manifest_bytes(cfg)
+    installed = json.loads(base)
     stamp = (now or _dt.datetime.now(_dt.timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
-    # Full UTC second, not just the day: a same-day re-approval (e.g. a typo
-    # in the first value) must still produce a new generation.
-    generation = f"{stamp}-{name.split('@')[0].split('.')[0]}-approve"
+    generation = (
+        f"{next_stamp(installed, now)}-{name.split('@')[0].split('.')[0]}-approve"
+    )
     manifest = manifest_replace_hash(
         installed, name, sha256(cipher), generation, tuple(cfg.approvable_kinds)
     )
@@ -203,43 +195,21 @@ def approve_ciphertext(
         log_decision(cfg.decision_log, dict(record, decision="dry-run"))
         say("DRY-RUN complete: nothing signed or installed")
         return 0
-    if yes:
-        how = "--yes"
-        say("confirmed by --yes (logged)")
-    else:
-        answer = (confirm or input)(
-            f"Type '{CONFIRM_WORD}' to sign and install fleet-wide: "
-        )
-        if answer.strip() != CONFIRM_WORD:
-            log_decision(cfg.decision_log, dict(record, decision="declined"))
-            raise Abort("not confirmed; nothing signed or installed")
-        how = "typed"
-    log_decision(cfg.decision_log, dict(record, decision="install", confirmed_by=how))
-    work = crypto.expand(cfg.runtime_dir) / f"approve-{name.split('@')[0]}-{stamp}"
-    work.mkdir(mode=0o700, parents=True)
-    (work / name).write_bytes(cipher)
-    os.chmod(work / name, 0o600)
-    sig = sign(cfg, work, manifest)
-    say("manifest.json.sig sha256:", sha256(sig))
-    (work / "install_on_host.sh").write_text(
-        render_installer(
-            cfg,
-            name,
-            name,
-            sha256(manifest),
-            sha256(sig),
-            mode="replace",
-            reference=cfg.reference_payload,
-        )
+    confirm_install(
+        cfg, record, "sign and install fleet-wide", yes=yes, confirm=confirm
     )
-    os.chmod(work / "install_on_host.sh", 0o600)
-    files = ["manifest.json", "manifest.json.sig", name, "install_on_host.sh"]
-    results = install(cfg, work, work.name, files)
-    for host, result in results.items():
-        say(f"{host}: {result}")
-    log_decision(cfg.decision_log, dict(record, decision="installed", results=results))
-    if any(r == "FAIL" for r in results.values()):
-        say("Some hosts failed. Bundle kept in", work)
+    if sign_and_install(
+        cfg,
+        record,
+        f"approve-{name.split('@')[0]}-{stamp}",
+        mode="replace",
+        name=name,
+        base=base,
+        manifest=manifest,
+        cipher=cipher,
+        sign=sign,
+        install=install,
+    ):
         return 1
     say("Next: commit the approved ciphertext to the payload repository in a PR.")
     return 0

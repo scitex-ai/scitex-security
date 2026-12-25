@@ -7,6 +7,56 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-25
+
+### Added
+
+- `host check [--json]` and `scitex_security.host.check_host()`: is this machine running its repaired kernel, or is it only installed? Also: restart due and since when, waiting security updates and the age of the package lists, automatic updates, end of support, and kernel modules forbidden in `/etc/modprobe.d` that are loaded all the same. Reads only, without root or network, on Ubuntu and Debian. Exit 0 good, 1 something to do, 2 could not be determined; an unknown is never reported as good.
+- `credentials add NAME --ciphertext F --sha256 X [--kind K] [--dry-run]`: add a NEW already-encrypted payload to the signed manifest. `approve` and `put` only change an existing entry, so a new consumer had no supported path. The same pre-signing checks as `approve` apply (pinned hash, recipients equal to the reference payload's, one clean decrypt), plus: a plain `*.gpg` name not yet in the manifest; a kind in `approvable_kinds` (default `secret_value`), never `shell_config`; and a candidate equal to the installed manifest plus exactly that entry and a new generation. **No `--yes`:** signing and installing always need `install` typed on a terminal; piped input is refused. It refuses to proceed unless the issuer signing key is usable (controller only). A new per-host installer mode, `new`, re-checks the single-entry delta and verifies both the new payload and the reference payload, rolling back if either does not verify. Decisions go to the 0600 log with names and hashes only.
+- `credentials install-bundle DIR [--dry-run] [--yes]`: sends a kept, already signed bundle to the hosts that miss it, with the same manifest and signature. It can be repeated: a host that already has the change is only verified again (a failure is reported and changes nothing there), and a host with an unrelated or later manifest is not written to. DIR must be the user's own, not writable by others; it is only read, and the hosts get a checked private copy.
+- `scitex_security.password`: random passwords from the standard-library `secrets` module, at least one character from every enabled class, uniform over the allowed characters (whole candidates are redrawn, so no class bias). `generate(length, count, classes, allowed_symbols, avoid_lookalikes)` checks a request against the rules and returns the passwords with `entropy_bits`; `rules()` is the rule set (alphabets, defaults, limits); `snippets()` is the standalone Python and JavaScript reference code as text. `scitex-security password make` and `password show-rules` are the command line. Taken from the SciTeX Hub, so that there is one source; the Hub still has its own copy.
+
+### Fixed
+
+- `credentials approve`, `put`, `remove`, `add` and `rotate-credential`, when a host fails: the
+  controller is installed first and the rollout stops, with a failing exit status, unless it passes
+  (also when it is skipped); a host returns to its previous manifest and signature when the new or
+  the reference payload does not verify or a file cannot be moved, even if the connection to it is
+  lost; running the same bundle again completes an interrupted install; and the report lists which
+  manifest each host has and the command that finishes the work.
+- `credentials remove` also reaches a host that never had the entry.
+- A program that cannot be started (for example a missing `gpgv`) ends the command with one line.
+- Key-injecting HTTP proxy: an upstream whose first address refuses the connection (often IPv6)
+  is reached at its next one; the request failed before. As before, the name is resolved once and
+  refused when any of its addresses is not allowed, and a failing certificate ends the request.
+- `domains watch`: a `new-cert` event now needs a certificate issued no
+  earlier than 7 days before the previous run. crt.sh sometimes answers an
+  exact-name query with an empty list and returns months-old certificates
+  on a later day, which was reported as a new certificate.
+
+### Changed
+
+- `credentials approve`, `put`, `remove` and `rotate-credential` read the typed `install` from the
+  terminal, not from stdin; only what is typed after the prompt counts. In a script use `--yes`
+  (not available for `rotate-credential`).
+- The signature of the installed manifest is verified against the pinned issuer before a new
+  manifest is built on it.
+- Hosts only move forward: a host refuses a manifest it has had before, and one whose `generation`
+  time is not later than the installed one's. To return to an earlier value, approve it again.
+- The time of a new `generation` is the controller's clock, or one second after the installed
+  generation if that is later (`add`, `approve`, `put`, `remove`; a rotation keeps the generation).
+- A project's `.scitex/security/config.yaml` may no longer set the trust settings (`trust_dir`,
+  `issuer_fingerprint`, `signing_home`, `verifier`, `gpgv`, `python`) for `rotate-credential` and
+  the `credentials` commands, `status` and `check` included. Use the user's config, `--config` or
+  `$SCITEX_SECURITY_CONFIG`.
+- **Please note when updating:** `approvable_kinds` now defaults to `[email_value, secret_value]`
+  (before: `[email_value]`). On a fleet whose config does not set the list, `credentials approve`,
+  `put` and `remove`, also with `--yes`, can now change `secret_value` entries. Set
+  `approvable_kinds: [email_value]` to keep the old behaviour; `credentials add` then refuses that
+  kind. `shell_config` is still never allowed.
+- CI: the checks (tests, import, audit, docs) run on GitHub's own machines when the organization
+  variable `CI_CHECKS_RUNS_ON` says so. Releases stay on our runners.
+
 ## [0.12.0] - 2026-12-23
 
 ### Added
