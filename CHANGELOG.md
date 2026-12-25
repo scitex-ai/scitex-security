@@ -7,6 +7,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-25
+
+0.13.0 was tagged but never published.
+
+### Fixed
+
+- `credentials` rollouts: a host without `/usr/bin/python3` says so. It reported an empty signature
+  (`gpgv VALIDSIG primary=`), which sent the reader the wrong way.
+
 ## [0.13.0] - 2026-12-25
 
 ### Added

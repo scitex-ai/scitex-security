@@ -54,6 +54,7 @@ undo() {
   fi
   exit 1
 }
+[ -x /usr/bin/python3 ] || fail "no /usr/bin/python3 on this host; the installer and the verifier need it"
 sudo -n true 2>/dev/null || fail "no passwordless sudo"
 [ "$(sha256sum "$D/manifest.json" | cut -d' ' -f1)" = "$EXP_M" ] || fail "manifest sha"
 [ "$(sha256sum "$D/manifest.json.sig" | cut -d' ' -f1)" = "$EXP_S" ] || fail "sig sha"
