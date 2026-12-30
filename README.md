@@ -130,9 +130,22 @@ See the `18_host-check` skill for what it covers and what not.
 
 ## Password store
 
-A GPG store encrypted to every recipient host's public key. stdout is the
-secret only (byte-exact), every diagnostic goes to stderr, and a secret never
-appears on a command line.
+By default, the store encrypts each entry to every configured recipient
+host's public key. To enter a password in a private terminal, replace
+`service.gpg` with the entry you want to create or update.
+
+```bash
+scitex-security secret encrypt -t service.gpg
+```
+
+Wait for `input hidden`, type the password, and press Enter. A successful
+command with `round-trip verified` means this host decrypted the stored
+entry and checked it against your input. If you see `COULD-NOT-ROUND-TRIP`,
+the entry was stored without that check. Verify it on a recipient host
+before relying on it.
+
+For scripts, decryption writes the exact secret bytes to standard output
+by default. Diagnostics go to standard error.
 
 ```bash
 printf '%s' "$X" | scitex-security secret encrypt -t service.gpg   # or -f FILE (chmod 600)
