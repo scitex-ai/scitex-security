@@ -178,10 +178,8 @@ enough). None of this proves who wrote it; all of it can be forged. So:
   1時間以内に返信がなければ、貸しません。（照合コード: 399S-QJ9E — 入力不要）
   ```
 
-  The same mail carries it as a picture (HTML with three icons inside the mail);
-  an app without HTML or pictures still shows every word.
-
-  With a use policy: see [12_agent-blind-use.md](12_agent-blind-use.md).
+  The mail also carries it as a picture (HTML). With a use policy: see
+  [12_agent-blind-use.md](12_agent-blind-use.md).
 - `だれに` is a label the requester chose; the host is what the keeper knows.
 - The reason is the requester's own sentence: write it short, in the operator's
   language. The mail shows at most 80 characters of it, without links, hidden
