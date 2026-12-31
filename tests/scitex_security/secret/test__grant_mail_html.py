@@ -11,6 +11,7 @@ import pytest
 from test__grant_mail import ASK, Mail
 
 from scitex_security.secret._grant_channel import Ask
+from scitex_security.secret._grant_factor import parse_decision
 from scitex_security.secret._grant_mail import plain_text
 from scitex_security.secret._grant_mail_html import compose_html
 from scitex_security.secret._grant_mail_text import REASON_SHOWN
@@ -39,6 +40,31 @@ def test_the_picture_names_the_agent_the_key_and_the_time(language):
     html = compose_html(TWO_FACTOR, language)
     # Assert
     assert re.findall(r"<b [^>]*>([^<]*)</b>", html) == ["agent-a", "tmp-token", ttl]
+
+
+@pytest.mark.parametrize(
+    "language, labels",
+    [("ja", ["だれに", "どの鍵", "いつまで"]), ("en", ["Who", "Which key", "For how long"])],
+)
+def test_each_value_says_in_words_what_it_is(language, labels):
+    # Arrange
+    before_value = r"<span [^>]*>([^<]*)</span><br><b "
+    # Act
+    html = compose_html(_ask(agent="github-readonly"), language)
+    # Assert
+    assert re.findall(before_value, html) == labels
+
+
+@pytest.mark.parametrize(
+    "language, line", [("ja", "計算機: other-host"), ("en", "on host other-host")]
+)
+def test_the_host_stands_right_under_the_agents_name(language, line):
+    # Arrange
+    ask = _ask(host="other-host")
+    # Act
+    html = compose_html(ask, language)
+    # Assert
+    assert re.findall(r"<b [^>]*>agent-a</b><br><span [^>]*>([^<]*)<", html) == [line]
 
 
 @pytest.mark.parametrize("language", ["ja", "en"])
@@ -116,6 +142,24 @@ def test_every_icon_of_the_picture_travels_inside_the_mail(mail):
     }
     # Assert
     assert set(re.findall(r'src="cid:([^"]+)"', html)) == inside != set()
+
+
+@pytest.mark.parametrize(
+    "opening",
+    ["", "<blockquote>", '<div class="q">', "<p>", "<hr>", "<table><tr><td>"],
+)
+@pytest.mark.parametrize("answer", ["NO", "123456"])
+def test_an_answer_directly_before_the_quoted_mail_counts(mail, answer, opening):
+    # Arrange
+    mail.channel(language="ja").ask(TWO_FACTOR)
+    question = mail.question()
+    quoted = question.get_body(("html",)).get_content()
+    reply = type(question)(policy=question.policy)
+    alone = parse_decision(answer)
+    # Act
+    reply.set_content(f"{answer}{opening}{quoted}", subtype="html")
+    # Assert
+    assert parse_decision(plain_text(reply)) == alone
 
 
 def test_a_reply_written_above_the_quoted_picture_keeps_its_first_line(mail):

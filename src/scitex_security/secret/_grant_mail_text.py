@@ -210,6 +210,14 @@ def compose(
     return words["title"].format(**fields), "\n".join(head + tail) + "\n"
 
 
+#: Where a new line starts on the screen. The opening tag counts too: some apps
+#: put the quoted mail right behind the answer (``NO<blockquote>``).
+_NEW_LINE = re.compile(
+    r"(?i)<br\b[^>]*>|</?(?:address|article|blockquote|body|center|div|dl|fieldset|"
+    r"footer|form|h[1-6]|header|hr|html|li|main|ol|p|pre|section|table|tr|ul)\b[^>]*>"
+)
+
+
 def plain_text(message) -> str:
     """The reply's text: its text/plain part, else its HTML without tags."""
     part = message.get_body(preferencelist=("plain", "html"))
@@ -221,8 +229,8 @@ def plain_text(message) -> str:
         return ""
     if part.get_content_type() == "text/html":
         text = re.sub(r"(?is)<(script|style).*?</\1>", "", text)
-        text = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr)>", "\n", text)
-        text = re.sub(r"<[^>]+>", "", text)
+        text = _NEW_LINE.sub("\n", text)
+        text = re.sub(r"<[^>]+>", "", text).lstrip()
     return text.replace("\r\n", "\n")
 
 

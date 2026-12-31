@@ -4,8 +4,11 @@
 
 """The keeper's question as a picture: who gets which key for how long.
 
-The operator reads it on a phone. One large sentence, three icons with a word
-under each, how to answer, and a small last line. It is the HTML part of a mail
+The operator reads it on a phone. One large sentence, three icons with their
+meaning in words under each (an app may show no pictures, and an agent may be
+named like a key), how to answer, and a small last line. The host stands right
+under the agent's name: it is what the keeper knows itself, the name is only
+what the requester says. It is the HTML part of a mail
 whose plain text (``_grant_mail_text``) says the same in full, so nothing is
 known only from the picture: an app that shows no pictures still shows every
 word here, and an app that shows no HTML shows the text.
@@ -38,6 +41,10 @@ WORDS = {
         "question": "Release this key?",
         "question_use": "Let it use this key?<br>(the key itself is not released)",
         "question_both": "Release this key?<br>(may also be used through the keeper)",
+        "who": "Who",
+        "which": "Which key",
+        "long": "For how long",
+        "host": "on host {host}",
         "reason": "Agent's words: ",
         "yes": "Approve",
         "no": "Refuse",
@@ -49,13 +56,17 @@ WORDS = {
         "else": "If the page does not open: reply with just the 6 digits from your "
         "authenticator app, or NO.",
         "use": "Allowed use: {use}",
-        "last": "From {host}. Unanswered, it lapses after {window}.",
+        "last": "Unanswered, it lapses after {window}.",
     },
     "ja": {
         "brand": "SciTeX&nbsp; 鍵の承認",
         "question": "この鍵を貸してよいですか？",
         "question_use": "この鍵を使わせてよいですか？<br>（鍵そのものは渡しません）",
         "question_both": "この鍵を貸してよいですか？<br>（キーパー経由の使用も可）",
+        "who": "だれに",
+        "which": "どの鍵",
+        "long": "いつまで",
+        "host": "計算機: {host}",
         "reason": "依頼した AI の説明: ",
         "yes": "承認",
         "no": "拒否",
@@ -67,16 +78,19 @@ WORDS = {
         "else": "ページが開かないとき: 認証アプリの keeper 用の 6 桁だけを返信。"
         "拒否は NO。",
         "use": "許される使い方: {use}",
-        "last": "依頼元: {host}。{window}以内に承認がなければ、貸しません。",
+        "last": "{window}以内に承認がなければ、貸しません。",
     },
 }
 
 
-def _cell(icon: str, text: str) -> str:
+def _cell(icon: str, label: str, text: str, below: str = "") -> str:
+    under = f'<br><span style="font-size:14px">{below}</span>' if below else ""
     return (
-        '<td width="33%" align="center" valign="top" style="padding:12px 4px">'
+        '<td width="33%" align="center" valign="top" style="padding:12px 4px;'
+        'word-break:break-word">'
         f'<img src="cid:{icon}" alt="" width="48" height="48"><br>'
-        f'<b style="font-size:17px;word-break:break-word">{text}</b></td>'
+        f'<span style="font-size:14px;color:#4a5866">{label}</span><br>'
+        f'<b style="font-size:17px">{text}</b>{under}</td>'
     )
 
 
@@ -112,9 +126,11 @@ def compose_html(
         small.append(words["use"].format(**fields))
     small.append(words["last"].format(**fields))
     cells = (
-        _cell("agent", fields["agent"])
-        + _cell("key", fields["name"])
-        + _cell("clock", fields["ttl"])
+        _cell(
+            "agent", words["who"], fields["agent"], words["host"].format(**fields)
+        )
+        + _cell("key", words["which"], fields["name"])
+        + _cell("clock", words["long"], fields["ttl"])
     )
     return (
         f'<!DOCTYPE html><html lang="{language}"><head><meta charset="utf-8">'
