@@ -49,10 +49,19 @@ class GrantState:
         fd, tmp = tempfile.mkstemp(prefix=".grant.", dir=str(self.grants_dir))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(asdict(grant), fh, sort_keys=True)
+                record = asdict(grant)
+                if grant.binding is None:
+                    record.pop("binding")
+                json.dump(record, fh, sort_keys=True)
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, self.grants_dir / f"{grant.id}.json")
+            if grant.binding:
+                directory = os.open(self.grants_dir, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise

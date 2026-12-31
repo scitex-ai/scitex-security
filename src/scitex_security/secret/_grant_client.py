@@ -35,6 +35,7 @@ _CLIENT_FIELDS = (
     "agent",
     "name",
     "reason",
+    "grant_id",
     "ttl",
     "target",
     "all",
@@ -227,6 +228,7 @@ def relay(
     clean.update(v=PROTOCOL_VERSION, client=client)
     if agent:
         clean["agent"] = check_agent(agent)
+        clean["fixed_agent"] = True  # never copied from the remote request
     answer = _exchange(socket_path, json.dumps(clean).encode(), 300.0)
     answer = _bound_to(answer, client)
     stdout.write(answer + b"\n")
@@ -279,7 +281,9 @@ def relay_review(
         raise refusal
     op = str(request.get("op") or "")
     if op not in REVIEW_OPS:
-        raise SecretError(f"{op or '(nothing)'}: not available through the review relay")
+        raise SecretError(
+            f"{op or '(nothing)'}: not available through the review relay"
+        )
     if pending_only and op != "review.pending":
         raise SecretError(f"{op}: this login may only list pending requests")
     clean = {

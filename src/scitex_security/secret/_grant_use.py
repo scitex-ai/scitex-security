@@ -141,6 +141,7 @@ class SshCertBackend:
 
 
 BACKENDS = {b.op: b for b in (HttpBackend(), SshCertBackend())}
+BACKENDS["http.bound"] = BACKENDS["http.forward"]
 USE_OPS = tuple(BACKENDS)
 
 
@@ -184,7 +185,13 @@ def _refuse(engine, now, caller, name, why, grant=None, code=1, notes=()):
 def _approved_grant(engine, name: str, caller: Caller, now: float) -> Grant:
     grants = engine.state.load_all()
     engine._sweep(grants, now)
-    mine = [g for g in grants if g.name == name and g.belongs_to(caller)]
+    from ._grant_binding import visible
+
+    mine = [
+        g
+        for g in grants
+        if g.name == name and g.belongs_to(caller) and visible(g, caller)
+    ]
     grant = next((g for g in mine if g.state == APPROVED), None)
     if grant is None:
         last = mine[-1] if mine else None
@@ -222,6 +229,7 @@ def use(engine, op: str, request: Mapping, caller: Caller) -> dict:
 
 def _use(engine, op: str, request: Mapping, caller: Caller, name: str) -> dict:
     from ._gpg import decrypt_bytes
+    from ._grant_binding import authorize
 
     backend = BACKENDS[op]
     with engine.state.locked():
@@ -256,7 +264,8 @@ def _use(engine, op: str, request: Mapping, caller: Caller, name: str) -> dict:
                 grant,
             )
         try:
-            checked = backend.check(policy, request, engine)
+            fixed = authorize(grant, op, request, now)
+            checked = backend.check(policy, fixed, engine)
         except SecretError as exc:
             raise _refuse(engine, now, caller, name, exc.message, grant, code=2)
         try:
@@ -271,7 +280,13 @@ def _use(engine, op: str, request: Mapping, caller: Caller, name: str) -> dict:
                 grant,
             ) from None
         grant.uses += 1
-        engine.state.save(grant)
+        if grant.binding:
+            now = engine.clock()
+            if not now < grant.expires_at:
+                raise _refuse(engine, now, caller, name, "approval expired", grant)
+            engine._close(grant, REVOKED, "single operation consumed", now)
+        else:
+            engine.state.save(grant)
     # The network or signing step runs without the state lock.
     try:
         answer = backend.use(policy, checked, secret, grant, caller, engine, now)

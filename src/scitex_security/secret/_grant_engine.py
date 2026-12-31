@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
+from . import _grant_binding as binding
 from ._common import MAX_SECRET_BYTES, SecretError
 from ._grant_channel import EVENT_PREFIX, ApprovalChannel, Ask, ChannelError
 from ._grant_factor import ApprovalFactor, load_factors, parse_decision
@@ -89,6 +90,7 @@ class GrantEngine:
         clock: Callable[[], float] = time.time,
         factors: Optional[Sequence[ApprovalFactor]] = None,
     ):
+        binding.validate(settings)
         self.settings = settings
         self.channel = channel
         self.clock = clock
@@ -115,6 +117,7 @@ class GrantEngine:
         self.state.audit(state, now, grant=grant, reason=why, **detail)
 
     def _sweep(self, grants: List[Grant], now: float) -> None:
+        binding.invalidate(self, grants, now)
         for g in grants:
             if g.state == PENDING and now >= g.ask_deadline + ANSWER_GRACE_S:
                 self._close(g, EXPIRED, "not answered in time", now)
@@ -246,6 +249,10 @@ class GrantEngine:
                     ),
                 )
 
+            try:
+                rule = binding.bind(self, name, caller, reason, policy)
+            except SecretError as exc:
+                raise self._refuse(now, caller, name, exc.message) from None
             grant_id = new_grant_id(now)
             code = new_code()
             grant = Grant(
@@ -265,7 +272,8 @@ class GrantEngine:
                 client=caller.client,
                 ciphertext_sha256=self._digest(name),
                 policy_sha256=policy_digest,
-                use=policy.describe(),
+                binding=rule,
+                use=binding.describe(rule, policy, grant_id),
             )
             self.state.save(grant)
             self.state.audit(
@@ -331,6 +339,7 @@ class GrantEngine:
             now = self.clock()
             grants = self.state.load_all()
             try:
+                binding.invalidate(self, grants, now)
                 self._settle(grants, now, force, changed)
             finally:
                 # Answers first, then lapses: a request is closed as not
@@ -353,7 +362,7 @@ class GrantEngine:
             grants = self.state.load_all()
             self._sweep(grants, now)
         if caller is not None:
-            grants = [g for g in grants if g.same_principal(caller)]
+            grants = [g for g in grants if binding.visible(g, caller)]
         return grants if include_closed else live(grants)
 
     # ----------------------------------------------------------------- read
@@ -374,7 +383,7 @@ class GrantEngine:
                     "read-refused", now, caller=caller, name=name, reason=exc.message
                 )
                 raise
-            if not policy.releasable:
+            if binding.reserved(name) or not policy.releasable:
                 # Enforced here, on the keeper, whatever the client is.
                 why = "use only: this secret is never released"
                 self.state.audit(
@@ -468,28 +477,13 @@ class GrantEngine:
     ) -> List[Grant]:
         """Close live grants now: by grant id, by secret name, or all.
 
-        With ``own_only`` only grants asked through the caller's own
-        transport identity are touched (what a client may do); without it,
-        anyone's (what an administrator may do). ``dry_run`` returns what
-        would be closed and changes nothing.
+        Clients need the exact ID and owner for a bound grant.
         """
         with self.state.locked():
             now = self.clock()
             grants = self.state.load_all()
             self._sweep(grants, now)
-            if everything:
-                hits = live(grants)
-            else:
-                if not selector:
-                    raise SecretError(
-                        "name a grant id or a secret, or use --all", code=2
-                    )
-                wanted = (
-                    selector if selector.startswith("g-") else secret_name(selector)
-                )
-                hits = [g for g in live(grants) if wanted in (g.id, g.name)]
-            if own_only:
-                hits = [g for g in hits if g.same_principal(caller)]
+            hits = binding.select(live(grants), caller, selector, everything, own_only)
             if dry_run:
                 return hits
             for g in hits:

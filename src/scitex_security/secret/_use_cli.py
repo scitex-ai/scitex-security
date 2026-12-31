@@ -59,8 +59,19 @@ def _fail(exc: Exception) -> None:
     "--fail", "fail_status", is_flag=True, help="Exit 1 on HTTP status 400 or above."
 )
 @click.option("--agent", default=None, help=_AGENT_HELP)
+@click.option("--grant-id", help="Exact ID for one bound operation.")
+@click.option("--reason", help="Approved purpose for a bound operation.")
 def http_cmd(
-    name, method, path, headers, data_file, include, fail_status, agent
+    name,
+    method,
+    path,
+    headers,
+    data_file,
+    include,
+    fail_status,
+    agent,
+    grant_id,
+    reason,
 ) -> None:
     """Send one HTTP request; the keeper adds the credential.
 
@@ -89,7 +100,16 @@ def http_cmd(
             body = sys.stdin.buffer.read(1024 * 1024 + 1)
         elif data_file:
             body = Path(data_file).read_bytes()
-        r = http(name, method, path, headers=pairs, body=body, agent=agent)
+        r = http(
+            name,
+            method,
+            path,
+            headers=pairs,
+            body=body,
+            agent=agent,
+            grant_id=grant_id,
+            reason=reason,
+        )
     except (SecretError, ConfigError, OSError) as exc:
         _fail(exc)
     if include:

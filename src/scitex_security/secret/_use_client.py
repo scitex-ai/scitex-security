@@ -104,6 +104,8 @@ def http(
     query: str = "",
     headers: "Mapping[str, str] | Sequence[Tuple[str, str]] | None" = None,
     body: bytes = b"",
+    grant_id: Optional[str] = None,
+    reason: Optional[str] = None,
     agent: Optional[str] = None,
 ) -> HttpResponse:
     """Send one request through the keeper, which adds the credential.
@@ -117,8 +119,9 @@ def http(
     if isinstance(headers, Mapping):
         headers = list(headers.items())
     answer = call(
-        "http.forward",
+        "http.bound" if grant_id or reason else "http.forward",
         agent,
+        **({"grant_id": grant_id, "reason": reason} if grant_id or reason else {}),
         name=name,
         method=method.upper(),
         path=path,

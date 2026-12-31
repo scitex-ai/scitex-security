@@ -228,7 +228,14 @@ def _answer(engine: GrantEngine, conn: socket.socket, roles: dict) -> None:
             client = check_client(request.get("client"))
             if op not in CLIENT_OPS:
                 raise SecretError(f"{op}: not available through the relay")
-            caller = Caller(agent, uid, pid, host=client, client=client)
+            caller = Caller(
+                agent,
+                uid,
+                pid,
+                host=client,
+                client=client,
+                fixed_agent=request.get("fixed_agent") is True,
+            )
         else:
             # Only the relay account may say who a remote caller is. A name
             # from anyone else is refused, not dropped: dropping it would
