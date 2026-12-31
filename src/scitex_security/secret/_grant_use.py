@@ -182,7 +182,9 @@ def _refuse(engine, now, caller, name, why, grant=None, code=1, notes=()):
     return SecretError(why, list(notes), code)
 
 
-def _approved_grant(engine, name: str, caller: Caller, now: float) -> Grant:
+def _approved_grant(
+    engine, name: str, caller: Caller, now: float, grant_id=None
+) -> Grant:
     grants = engine.state.load_all()
     engine._sweep(grants, now)
     from ._grant_binding import visible
@@ -192,6 +194,8 @@ def _approved_grant(engine, name: str, caller: Caller, now: float) -> Grant:
         for g in grants
         if g.name == name and g.belongs_to(caller) and visible(g, caller)
     ]
+    if grant_id is not None:
+        mine = [g for g in mine if g.id == grant_id]
     grant = next((g for g in mine if g.state == APPROVED), None)
     if grant is None:
         last = mine[-1] if mine else None
@@ -199,7 +203,7 @@ def _approved_grant(engine, name: str, caller: Caller, now: float) -> Grant:
             f"grant {last.id} is {last.state}"
             + (f" ({last.close_reason})" if last.close_reason else "")
             if last
-            else "no grant"
+            else "no grant for this owner and assignment"
         )
         stem = name[:-4]
         raise _refuse(
@@ -231,10 +235,13 @@ def _use(engine, op: str, request: Mapping, caller: Caller, name: str) -> dict:
     from ._gpg import decrypt_bytes
     from ._grant_binding import authorize
 
-    backend = BACKENDS[op]
+    backend = None if op == "script.claim" else BACKENDS[op]
     with engine.state.locked():
         now = engine.clock()
-        grant = _approved_grant(engine, name, caller, now)
+        selected = (
+            request.get("grant_id") if op in ("script.claim", "http.bound") else None
+        )
+        grant = _approved_grant(engine, name, caller, now, selected)
         path = engine._ciphertext(name)
         try:
             policy, policy_digest = load_policy(engine.settings.store, name)
@@ -254,7 +261,7 @@ def _use(engine, op: str, request: Mapping, caller: Caller, name: str) -> dict:
                 f"grant {grant.id} is void: '{name[:-4]}' or its use policy changed "
                 "after it was requested; ask again"
             )
-        if getattr(policy, backend.kind) is None:
+        if backend is not None and getattr(policy, backend.kind) is None:
             raise _refuse(
                 engine,
                 now,
@@ -265,7 +272,7 @@ def _use(engine, op: str, request: Mapping, caller: Caller, name: str) -> dict:
             )
         try:
             fixed = authorize(grant, op, request, now)
-            checked = backend.check(policy, fixed, engine)
+            checked = backend.check(policy, fixed, engine) if backend else None
         except SecretError as exc:
             raise _refuse(engine, now, caller, name, exc.message, grant, code=2)
         try:
@@ -289,7 +296,16 @@ def _use(engine, op: str, request: Mapping, caller: Caller, name: str) -> dict:
             engine.state.save(grant)
     # The network or signing step runs without the state lock.
     try:
-        answer = backend.use(policy, checked, secret, grant, caller, engine, now)
+        if backend is None:
+            import base64
+
+            answer = {
+                "relay_only": base64.b64encode(secret).decode("ascii"),
+                "expires": grant.expires_at,
+                "script_sha": grant.binding["sha256"],
+            }
+        else:
+            answer = backend.use(policy, checked, secret, grant, caller, engine, now)
     except Exception as exc:  # every failure leaves a record, whatever it is
         why = exc.message if isinstance(exc, SecretError) else type(exc).__name__
         with engine.state.locked():

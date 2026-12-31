@@ -234,11 +234,7 @@ def _discoverable(value: Any) -> dict[str, dict[str, str]]:
 
 @dataclass(frozen=True)
 class GrantSettings:
-    """Where grants live and what may be asked for.
-
-    ``allow`` is empty by default, so nothing can be requested until a name
-    pattern is listed (deny by default); ``deny`` wins over ``allow``.
-    """
+    """Keeper configuration. Deny patterns take precedence over allow."""
 
     dir: Path
     store: Path
@@ -274,6 +270,8 @@ class GrantSettings:
     max_concurrent_uses: int = 4  # uses running at once, keeper-wide
     discoverable: dict[str, dict[str, str]] = field(default_factory=dict)
     bound_http: dict = field(default_factory=dict)
+    bound_script: dict = field(default_factory=dict)
+    enforce_github_admin: bool = False
 
     @classmethod
     def load(
@@ -356,6 +354,8 @@ class GrantSettings:
             max_concurrent_uses=count("max_concurrent_uses", 4),
             discoverable=_discoverable(sec.get("discoverable")),
             bound_http=sec.get("bound_http", {}),
+            bound_script=sec.get("bound_script", {}),
+            enforce_github_admin=sec.get("enforce_github_admin", False),
         )
 
     def requestable(self, name: str) -> bool:

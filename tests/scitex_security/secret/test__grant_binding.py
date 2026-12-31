@@ -115,8 +115,12 @@ def via_relay(ge, engine, owner, grant, fixed):
         fixed_agent=True,
         client=owner.client,
     )
+    return exchange(ge, engine, owner, fixed, fields)
+
+
+def exchange(ge, engine, owner, fixed, fields, script=None, swap=None):
     roles = dict(allowed={owner.uid}, admin=set(), review=set(), relay={owner.uid})
-    path = str(ge.tmpdir / ("fixed" if fixed else "shared"))
+    path = str(ge.tmpdir / f"s{sum(p.is_socket() for p in ge.tmpdir.iterdir())}")
     with socket.socket(socket.AF_UNIX) as listener:
         listener.settimeout(5)
         listener.bind(path)
@@ -124,6 +128,8 @@ def via_relay(ge, engine, owner, grant, fixed):
 
         def serve():
             with listener.accept()[0] as conn:
+                if swap:
+                    swap.replace(script)
                 _answer(engine, conn, roles)
 
         with ThreadPoolExecutor(1) as pool:
@@ -135,6 +141,7 @@ def via_relay(ge, engine, owner, grant, fixed):
                 out,
                 client=owner.client,
                 agent=fixed,
+                reviewed_script=script,
             )
             serving.result()
             return json.loads(out.getvalue())
@@ -229,3 +236,107 @@ def test_pending_and_approved_handover(ge, upstreams):  # noqa: F811
         send(engine, owner, approve(engine, channel, NAME, owner))
     # Assert
     assert len(server.seen()) == 6
+
+
+def test_reviewed_script_is_single_use(ge):  # noqa: F811
+    # Arrange
+    import hashlib
+    import time
+
+    from scitex_security.secret._grant_mail_text import compose
+
+    stem = "github-admin-example"
+    script = ge.tmpdir / "private-example.sh"
+    # Only an exit code crosses the relay. The script checks the argument and
+    # presence of the dummy credential without ever emitting it.
+    data = (
+        b'test "$#" = 1 && test "$1" = RUN && test -n "$GH_TOKEN" || exit 99\nexit 23\n'
+    )
+    digest = hashlib.sha256(data).hexdigest()
+    script.write_bytes(data)
+    other = ge.tmpdir / "replacement"
+    other.write_bytes(data.replace(b"23", b"24"))
+    owner = replace(OWNER, uid=os.getuid())
+    engine, channel, clock = keeper_engine(ge, allow=(stem,))
+    clock.now = time.time()
+    ge.put(stem + ".gpg", TOKEN)
+    legacy = approve(engine, channel, stem, owner)
+    if engine.read(stem, owner) != TOKEN or engine.read(stem, owner) != TOKEN:
+        pytest.fail("default changed")
+    settings = replace(engine.settings, enforce_github_admin=True)
+    engine = type(engine)(settings, channel, clock)
+    with pytest.raises(SecretError):
+        engine.read(stem, owner)
+    with pytest.raises(SecretError):
+        engine.request(stem, REASON, "5m", owner)
+    rule = dict(
+        uid=owner.uid,
+        client=owner.client,
+        agent=owner.agent,
+        generation=1,
+        sha256=digest,
+        reason=REASON,
+    )
+    engine = type(engine)(replace(settings, bound_script={stem: rule}), channel, clock)
+
+    def request():
+        fields = dict(
+            op="script.request",
+            name=stem,
+            reason=REASON,
+            ttl="5m",
+            script_sha=digest,
+            v=PROTOCOL_VERSION,
+        )
+        grant = exchange(ge, engine, owner, owner.agent, fields, script)["grant"]
+        channel.approve(channel.asked[-1])
+        engine.poll(force=True)
+        return dict(
+            op="script.bound",
+            name=stem,
+            grant_id=grant["id"],
+            reason=REASON,
+            script_sha=digest,
+            v=PROTOCOL_VERSION,
+        )
+
+    # Act
+    with pytest.raises(SecretError):
+        engine.request(stem, REASON, "5m", owner, script_sha="0" * 64)
+    fields = request()
+    _, text = compose(channel.asked[-1], "ja")
+    if script.name in text or not all(
+        t in text for t in (owner.agent, REASON, digest[:12], "RUN", "5分")
+    ):
+        pytest.fail("approval description mismatch")
+    with pytest.raises(SecretError):
+        engine.read(stem, owner)
+    with pytest.raises(SecretError):
+        exchange(ge, engine, owner, "other", fields, script)
+    with pytest.raises(SecretError):
+        exchange(
+            ge, engine, replace(owner, client="alpha-g0"), owner.agent, fields, script
+        )
+    with pytest.raises(SecretError):
+        exchange(
+            ge, engine, owner, owner.agent, dict(fields, grant_id=legacy.id), script
+        )
+    with pytest.raises(SecretError, match="digest mismatch"):
+        relay(
+            "unused",
+            io.BytesIO(json.dumps(fields).encode()),
+            io.BytesIO(),
+            client=owner.client,
+            agent=owner.agent,
+            reviewed_script=other,
+        )
+    result = exchange(ge, engine, owner, owner.agent, fields, script, other)
+    script.write_bytes(data)
+    with pytest.raises(SecretError, match="consumed"):
+        exchange(ge, engine, owner, owner.agent, fields, script)
+    fields = request()
+    clock.advance(301)
+    with pytest.raises(SecretError, match="expired"):
+        exchange(ge, engine, owner, owner.agent, fields, script)
+    # Assert
+    assert result == {"ok": True, "status": 23}

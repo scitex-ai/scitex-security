@@ -226,7 +226,7 @@ def _answer(engine: GrantEngine, conn: socket.socket, roles: dict) -> None:
         if from_relay:
             # The relay wrote this name from its own forced command line.
             client = check_client(request.get("client"))
-            if op not in CLIENT_OPS:
+            if op not in CLIENT_OPS and op != "script.claim":
                 raise SecretError(f"{op}: not available through the relay")
             caller = Caller(
                 agent,
@@ -252,7 +252,14 @@ def _answer(engine: GrantEngine, conn: socket.socket, roles: dict) -> None:
                 )
             caller = Caller(agent, uid, pid, host=socket.gethostname())
         answer: dict = {"ok": True}
-        if from_review:
+        if from_relay and op == "script.claim":
+            from ._grant_use import use
+
+            if not caller.fixed_agent:
+                raise SecretError("fixed relay agent required")
+            engine.poll()
+            answer.update(use(engine, op, request, caller))
+        elif from_review:
             answer.update(review(engine, op, request, caller))
         else:
             answer.update(dispatch(engine, op, request, caller, admin=admin))

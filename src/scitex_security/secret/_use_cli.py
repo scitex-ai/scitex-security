@@ -255,7 +255,32 @@ def fetch_krl_cmd(name, agent) -> None:
     sys.stdout.buffer.flush()
 
 
+@click.command("exec-script")
+@click.argument("name")
+@click.option("--grant-id", required=True)
+@click.option("--script-sha", required=True)
+@click.option("--reason", required=True)
+@click.option("--agent", default=None, help=_AGENT_HELP)
+def script_cmd(name, grant_id, script_sha, reason, agent):
+    """Start the reviewed script with RUN on its dedicated relay."""
+    from ._use_client import call
+
+    try:
+        result = call(
+            "script.bound",
+            agent,
+            name=name,
+            grant_id=grant_id,
+            script_sha=script_sha,
+            reason=reason,
+        )
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    sys.exit(result["status"])
+
+
 def register(group: click.Group) -> None:
+    group.add_command(script_cmd)
     for command in (http_cmd, ssh_cmd, ssh_certify_cmd, serve_proxy_cmd, fetch_krl_cmd):
         group.add_command(command)
 

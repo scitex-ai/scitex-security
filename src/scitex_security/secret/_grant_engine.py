@@ -145,14 +145,15 @@ class GrantEngine:
 
     # -------------------------------------------------------------- request
     def request(
-        self, name: str, reason: str, ttl: "str | int | None", caller: Caller
+        self,
+        name: str,
+        reason: str,
+        ttl: "str | int | None",
+        caller: Caller,
+        *,
+        script_sha=None,
     ) -> Grant:
-        """Open a grant for ``name`` and ask the operator.
-
-        Returns the pending grant (it never carries the code). Raises
-        :class:`SecretError` on any refusal, or when the question could not
-        be sent (the grant is then closed as ``failed``).
-        """
+        """Open a pending grant and ask the operator."""
         name = secret_name(name)
         reason = clean_reason(reason)
         ttl_s = parse_ttl(ttl) if ttl is not None else self.settings.default_ttl_s
@@ -250,7 +251,7 @@ class GrantEngine:
                 )
 
             try:
-                rule = binding.bind(self, name, caller, reason, policy)
+                rule = binding.bind(self, name, caller, reason, policy, script_sha)
             except SecretError as exc:
                 raise self._refuse(now, caller, name, exc.message) from None
             grant_id = new_grant_id(now)
@@ -301,7 +302,7 @@ class GrantEngine:
                         answer_within_s=self.settings.approval_window_s,
                         factors=tuple(f.name for f in self.factors),
                         use=grant.use,
-                        releasable=policy.releasable,
+                        releasable=policy.releasable and not rule,
                     )
                 )
             except Exception as exc:  # a plug-in may raise anything
@@ -383,7 +384,7 @@ class GrantEngine:
                     "read-refused", now, caller=caller, name=name, reason=exc.message
                 )
                 raise
-            if binding.reserved(name) or not policy.releasable:
+            if binding.reserved(name, self.settings) or not policy.releasable:
                 # Enforced here, on the keeper, whatever the client is.
                 why = "use only: this secret is never released"
                 self.state.audit(

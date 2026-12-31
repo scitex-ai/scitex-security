@@ -1,20 +1,68 @@
-# Keeper single-operation grants v1
+# Keeper single-operation grants v2
 
 Run `scripts/keeper-bound/run.sh` in the reviewed checkout as an unprivileged
 Linux user with the existing Python dependencies, pytest, GnuPG, OpenSSL
 and writable /dev/shm. One file exercises synthetic approvals, disposable
-keyrings, a private Unix socket and loopback HTTPS. Require three passing
+keyrings, a private Unix socket and loopback HTTPS. Require four passing
 groups and no skips. This does not verify SSH isolation or live mail.
 
 ## Scope
 
-Reserved stems are `github-admin`, `github-admin-*` and `bound-*`.
-Missing assignments deny access. Old raw reads, arbitrary commands, unbound
-HTTP and SSH certificates are unavailable for these names. Other names
-retain their existing behavior. Never keep the same credential under an
-alias. Each reserved name supports one fixed HTTP operation without caller
-headers, query or body. General Git operations and requests requiring a
-JSON body remain unsupported. Do not deploy for those workflows.
+Compared with v1, this adds one reviewed Bash script and makes enforcement
+for all github-admin* names opt-in. The default is **off**. A legacy GitHub
+grant can still release the value while off, even if a binding is staged.
+The bound-* namespace remains reserved. When enforced, require exactly one
+of bound_http or bound_script per allowed stem. No assignment means denial.
+Raw reads, arbitrary commands and SSH certificates cannot use a bound grant.
+Never store the same credential under an unprotected alias.
+
+## Script variant
+
+Use the installation steps below, replacing the HTTP policy and commands in
+steps 4 and 5 with the following. Do not enable on a shared relay. Set the
+administrator-owned forced command options --client example-g1, --agent
+example and --reviewed-script with an absolute path on that trusted Linux
+relay. Keep the file and parents outside agent control. The relay and keeper
+must share a private local socket and clock. Only the trusted forced command
+may run as this relay UID. No shell, arbitrary socket client, writable startup
+files, process inspection by agents, core dumps or environment tracing.
+
+Use a release-class entry without HTTP or SSH policy. With requests blocked,
+drain old grants first and verify the exact reviewed SHA-256 independently.
+Configure the following example with the actual digest and dedicated UID.
+Check the enforcement switch before opening the dedicated route. Do not
+mix old and new clients. Require the displayed owner, reason, TTL, RUN and
+first 12 digest characters to match the reviewed operation.
+
+```yaml
+secret_grants:
+  enforce_github_admin: true
+  bound_script:
+    github-admin-example:
+      uid: 1001
+      client: example-g1
+      agent: example
+      generation: 1
+      reason: "Run the reviewed change"
+      sha256: "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
+```
+
+```sh
+scitex-security secret request github-admin-example --reason "Run the reviewed change" --ttl 5m --script-sha DIGEST
+scitex-security secret exec-script github-admin-example --grant-id ID --script-sha DIGEST --reason "Run the reviewed change"
+```
+
+The forced relay opens one regular file up to 1 MiB, checks the full hash,
+and seals those bytes in memory before claiming the grant. The keeper consumes
+it before releasing the credential over the local socket to the trusted relay.
+A failed start also spends the grant. Only the exit status goes back on success.
+Bash runs with RUN as its sole argument, cwd /, PATH=/usr/bin:/bin, GH_TOKEN,
+no profiles and discarded streams. It cannot rely on its original path.
+This is not a sandbox. Review all dependencies and environment inheritance.
+Reject scripts that log credentials, accept mutable inputs, launch background
+jobs or pass the environment to unrelated children. Expiry prevents a new
+start and does not terminate a running process. Operations must fit the
+transport timeout. Never repeat an ambiguous outcome.
 
 ## Install after independent review and authorization
 
@@ -51,7 +99,8 @@ secret_grants:
       path: /zones/z1
 ```
 
-4. Before allowing this name, verify its policy has release set to never,
+4. For GitHub HTTP bindings also set enforce_github_admin to true.
+   Before allowing this name, verify its policy has release set to never,
    an approved HTTPS origin and base, only the intended method and path,
    status-only responses and no SSH section. Start the updated keeper with
    the relay still closed. Verify policy loading, audit continuity and zero
@@ -66,7 +115,8 @@ secret_grants:
 
 ## Rollback
 
-Block the relay, drain work, close all grants with the new keeper and verify
+Never roll back by merely switching enforcement off. That reopens legacy
+access. Block the relay, drain work, close all grants with the new keeper and verify
 none remain live. Stop it and retain the new state and audit history under
 restricted access. Old readers cannot load records containing binding.
 Restore the previous code and configuration with reserved names denied and
