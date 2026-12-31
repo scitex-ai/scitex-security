@@ -234,11 +234,7 @@ def _discoverable(value: Any) -> dict[str, dict[str, str]]:
 
 @dataclass(frozen=True)
 class GrantSettings:
-    """Where grants live and what may be asked for.
-
-    ``allow`` is empty by default, so nothing can be requested until a name
-    pattern is listed (deny by default); ``deny`` wins over ``allow``.
-    """
+    """Keeper configuration. Deny patterns take precedence over allow."""
 
     dir: Path
     store: Path
@@ -273,6 +269,9 @@ class GrantSettings:
     http_timeout_s: int = 20
     max_concurrent_uses: int = 4  # uses running at once, keeper-wide
     discoverable: dict[str, dict[str, str]] = field(default_factory=dict)
+    bound_http: dict = field(default_factory=dict)
+    bound_script: dict = field(default_factory=dict)
+    enforce_github_admin: bool = False
 
     @classmethod
     def load(
@@ -354,6 +353,9 @@ class GrantSettings:
             http_timeout_s=parse_ttl(sec.get("http_timeout", "20s")),
             max_concurrent_uses=count("max_concurrent_uses", 4),
             discoverable=_discoverable(sec.get("discoverable")),
+            bound_http=sec.get("bound_http", {}),
+            bound_script=sec.get("bound_script", {}),
+            enforce_github_admin=sec.get("enforce_github_admin", False),
         )
 
     def requestable(self, name: str) -> bool:
@@ -380,6 +382,7 @@ class Caller:
     pid: int
     host: str = ""
     client: str = ""
+    fixed_agent: bool = False
 
     @classmethod
     def from_process(
@@ -442,6 +445,7 @@ class Grant:
     notes: List[dict] = field(default_factory=list)
     #: When the operator was last told that his answer did not count.
     rejected_at: Optional[float] = None
+    binding: Optional[dict] = None
 
     def note(self, now: float, event: str, reason: str = "") -> None:
         self.notes.append({"at": iso(now), "event": event, "reason": reason})

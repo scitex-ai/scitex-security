@@ -7,6 +7,47 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-31
+
+The first published version of 0.15; 0.15.0 was tagged but never uploaded. It holds everything listed under 0.15.0.
+
+### Changed
+
+- Releases use the program shared by all SciTeX packages: the tag must be a step of main with green checks, and
+  exactly the inspected files are uploaded.
+
+## [0.15.0] - 2026-12-31 (not published)
+
+### Added
+
+- `secret_grants.enforce_github_admin` (off by default): entries named `github-admin*` or `bound-*` can only be used
+  for one reviewed operation, over a relay that belongs to one client. An entry without such a rule is refused.
+  - `bound_http`: one approved HTTP request.
+  - `bound_script`: one start of a script whose full SHA-256 was approved (`secret request --script-sha`,
+    `secret exec-script`). The credential reaches the script and its children in `GH_TOKEN`; review the whole script.
+- `scripts/keeper-bound/`: setup, limits and a self-test with invented keys.
+
+### Changed
+
+- README: how to type a password hidden, and what `round-trip verified` means.
+
+## [0.14.0] - 2026-12-26
+
+### Added
+
+- `credentials put` takes several payloads and asks for the values itself: typed twice, hidden, each tested once at
+  the mail server, then `install` typed once for the list. It asks nothing while a host does not answer or holds
+  another manifest (`--without HOST` leaves one out), asks again for a refused value, and tests nothing more after
+  two refusals, before a provider locks the address. The new encrypted files end up in one directory for one PR.
+  `--value-stdin` still works for one payload; `--yes` now needs it.
+- `credentials put --reference PAYLOAD`: the configured reference payload can get a new value too, compared with
+  another entry.
+
+### Fixed
+
+- `credentials approve --dry-run` and `put --dry-run` on a machine without `sudo` say that the issuer key is not
+  available. They ended with "cannot run sudo".
+
 ## [0.13.2] - 2026-12-25
 
 ### Fixed

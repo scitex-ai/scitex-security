@@ -87,6 +87,7 @@ def _warnings(result: dict) -> None:
 
 # ------------------------------------------------------------------- request
 @click.command("request")
+@click.option("--script-sha", help="SHA-256 of the reviewed Bash script (RUN only).")
 @click.argument("name")
 @click.option(
     "--reason", required=True, help="Why it is needed; shown to the operator."
@@ -101,7 +102,9 @@ def _warnings(result: dict) -> None:
 )
 @INTERVAL_OPTION
 @TIMEOUT_OPTION
-def request_cmd(name, reason, ttl, agent, as_json, wait, interval, timeout) -> None:
+def request_cmd(
+    name, reason, ttl, agent, as_json, wait, interval, timeout, script_sha
+) -> None:
     """Ask the operator for a restricted secret, for a short time.
 
     Opens a pending grant and sends the operator one question with a
@@ -119,7 +122,13 @@ def request_cmd(name, reason, ttl, agent, as_json, wait, interval, timeout) -> N
     """
     try:
         op = keeper(agent)
-        result = op("request", name=name, reason=reason, ttl=ttl)
+        result = op(
+            "script.request" if script_sha is not None else "request",
+            name=name,
+            reason=reason,
+            ttl=ttl,
+            **({"script_sha": script_sha} if script_sha is not None else {}),
+        )
         where = GrantSettings.load()
         if where.socket is None and not where.relay:
             warn(

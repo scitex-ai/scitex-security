@@ -59,8 +59,19 @@ def _fail(exc: Exception) -> None:
     "--fail", "fail_status", is_flag=True, help="Exit 1 on HTTP status 400 or above."
 )
 @click.option("--agent", default=None, help=_AGENT_HELP)
+@click.option("--grant-id", help="Exact ID for one bound operation.")
+@click.option("--reason", help="Approved purpose for a bound operation.")
 def http_cmd(
-    name, method, path, headers, data_file, include, fail_status, agent
+    name,
+    method,
+    path,
+    headers,
+    data_file,
+    include,
+    fail_status,
+    agent,
+    grant_id,
+    reason,
 ) -> None:
     """Send one HTTP request; the keeper adds the credential.
 
@@ -89,7 +100,16 @@ def http_cmd(
             body = sys.stdin.buffer.read(1024 * 1024 + 1)
         elif data_file:
             body = Path(data_file).read_bytes()
-        r = http(name, method, path, headers=pairs, body=body, agent=agent)
+        r = http(
+            name,
+            method,
+            path,
+            headers=pairs,
+            body=body,
+            agent=agent,
+            grant_id=grant_id,
+            reason=reason,
+        )
     except (SecretError, ConfigError, OSError) as exc:
         _fail(exc)
     if include:
@@ -235,7 +255,38 @@ def fetch_krl_cmd(name, agent) -> None:
     sys.stdout.buffer.flush()
 
 
+@click.command("exec-script")
+@click.argument("name")
+@click.option("--grant-id", required=True)
+@click.option("--script-sha", required=True)
+@click.option("--reason", required=True)
+@click.option("--agent", default=None, help=_AGENT_HELP)
+def script_cmd(name, grant_id, script_sha, reason, agent):
+    """Start the reviewed script with RUN on its dedicated relay.
+
+    \b
+    Example:
+      $ scitex-security secret exec-script github-admin-example --grant-id ID \\
+          --script-sha DIGEST --reason "Run the reviewed change"
+    """
+    from ._use_client import call
+
+    try:
+        result = call(
+            "script.bound",
+            agent,
+            name=name,
+            grant_id=grant_id,
+            script_sha=script_sha,
+            reason=reason,
+        )
+    except (SecretError, ConfigError, OSError) as exc:
+        _fail(exc)
+    sys.exit(result["status"])
+
+
 def register(group: click.Group) -> None:
+    group.add_command(script_cmd)
     for command in (http_cmd, ssh_cmd, ssh_certify_cmd, serve_proxy_cmd, fetch_krl_cmd):
         group.add_command(command)
 

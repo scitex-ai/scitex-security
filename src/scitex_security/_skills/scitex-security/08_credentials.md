@@ -19,7 +19,8 @@ ciphertext. These commands audit that store and change it safely.
 | `credentials check PAYLOAD [--protocol imap\|smtp\|both] [--value-stdin]` | log in and out with the stored value: `OK` / `AUTH-FAIL` | no (nothing sent) |
 | `credentials approve PAYLOAD --ciphertext F --sha256 H [--dry-run] [--yes]` | approve an already-encrypted value fleet-wide | trust manifest on every host |
 | `credentials add PAYLOAD --ciphertext F --sha256 H [--kind K] [--dry-run]` | add a NEW already-encrypted payload: one new entry + generation bump; `install` typed on a terminal always (no `--yes`, no pipe); controller only | trust manifest on every host |
-| `credentials put PAYLOAD --value-stdin [--dry-run] [--yes]` | encrypt a new value from stdin to the fleet and approve it | trust manifest on every host |
+| `credentials put PAYLOAD... [--reference R] [--without HOST] [--no-check] [--dry-run]` | type new values (hidden, twice), test each at the mail server, type `install` once for the list | trust manifest on every host |
+| `credentials put PAYLOAD --value-stdin [--dry-run] [--yes]` | the same for ONE value from stdin, not tested | trust manifest on every host |
 | `credentials remove PAYLOAD... [--dry-run] [--yes]` | drop entries from the signed manifest (provider accounts untouched) | trust manifest on every host |
 | `credentials install-bundle DIR [--dry-run] [--yes]` | after a failed host: send the kept, already signed bundle to the hosts that miss it | trust manifest on those hosts |
 | `credentials rotate PAYLOAD VARS [--dry-run]` | type a new value for a shell payload (`rotate-credential`) | payload + manifest + dotfiles PR |
@@ -90,6 +91,25 @@ The checks of `approve`, and in addition:
 - a host with a different file or an override of that name refuses;
 - `install` must be typed on a terminal. There is no `--yes`, and piped
   input is refused.
+
+## New values for several mailboxes
+
+```bash
+scitex-security credentials put owner@example.org.gpg info@example.org.gpg
+```
+
+- First every host must answer and hold the controller's manifest.
+  `--without HOST` leaves out one that is off; later it needs one
+  `install-bundle` per entry, oldest first.
+- Each value is typed twice and tested once (IMAP). A refused one is asked
+  for again; after two refusals nothing more is tested, because a provider
+  may lock the address. Accepted values can still be installed.
+- After `install`, Ctrl-C does not stop it half way. Each entry gets its own
+  signed manifest; the first host that fails stops the run.
+- One directory then holds the new encrypted files for the dotfiles PR.
+  Until a host has pulled it, its verifier refuses these entries.
+- Exit 0: all installed. 1: one left out, or a host failed. 2: nothing signed.
+- The reference payload needs `--reference OTHER`, in a run of its own.
 
 ## When a host fails
 
