@@ -11,6 +11,17 @@ import time
 from ._common import SecretError
 
 _LIMIT = 1024 * 1024
+# From linux/fcntl.h, the same on every architecture. Some Python builds leave these
+# names out of the fcntl module.
+_ADD_SEALS, _GET_SEALS = 1033, 1034
+_ALL_SEALS = 0x1 | 0x2 | 0x4 | 0x8  # seal, shrink, grow, write
+
+
+def _seal(fd):
+    """Nobody can change the bytes any more, not even through this descriptor."""
+    fcntl.fcntl(fd, _ADD_SEALS, _ALL_SEALS)
+    if fcntl.fcntl(fd, _GET_SEALS) & _ALL_SEALS != _ALL_SEALS:
+        raise SecretError("cannot freeze the reviewed script")
 
 
 def _snapshot(path, digest):
@@ -51,14 +62,7 @@ def run_reviewed(path, request, claim):
     try:
         if os.write(fd, content) != len(content):
             raise SecretError("incomplete script snapshot")
-        fcntl.fcntl(
-            fd,
-            fcntl.F_ADD_SEALS,
-            fcntl.F_SEAL_WRITE
-            | fcntl.F_SEAL_GROW
-            | fcntl.F_SEAL_SHRINK
-            | fcntl.F_SEAL_SEAL,
-        )
+        _seal(fd)
         os.lseek(fd, 0, os.SEEK_SET)
         receipt = claim()
         if receipt.get("script_sha") != digest:
