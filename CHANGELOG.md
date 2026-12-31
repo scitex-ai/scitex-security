@@ -7,7 +7,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.15.0] - 2026-12-31
+## [0.15.1] - 2026-12-31
+
+The first published version of 0.15; 0.15.0 was tagged but never uploaded. It holds everything listed under 0.15.0.
+
+### Changed
+
+- Releases use the program shared by all SciTeX packages: the tag must be a step of main with green checks, and
+  exactly the inspected files are uploaded.
+
+## [0.15.0] - 2026-12-31 (not published)
 
 ### Added
 
