@@ -155,7 +155,10 @@ def enroll_totp_cmd(issuer, account, replace, confirm_code, unlock, dry_run) -> 
     default=None,
     help="Also fix the agent label for this key (default: the caller's own).",
 )
-def relay_cmd(socket_path, client, agent) -> None:
+@click.option(
+    "--reviewed-script", help="Absolute script path set by the administrator."
+)
+def relay_cmd(socket_path, client, agent, reviewed_script) -> None:
     """Carry one request from stdin to the keeper's socket (forced command).
 
     For a keeper on another host: each client key in the relay login's
@@ -177,7 +180,14 @@ def relay_cmd(socket_path, client, agent) -> None:
         path = socket_path or GrantSettings.load().socket
         if path is None:
             raise SecretError("no socket: pass --socket PATH", code=2)
-        relay(path, sys.stdin.buffer, sys.stdout.buffer, client=client, agent=agent)
+        relay(
+            path,
+            sys.stdin.buffer,
+            sys.stdout.buffer,
+            client=client,
+            agent=agent,
+            reviewed_script=reviewed_script,
+        )
     except (SecretError, ConfigError, OSError) as exc:
         # The client reads stdout as protocol: refuse in the protocol too.
         message = exc.message if isinstance(exc, SecretError) else str(exc)

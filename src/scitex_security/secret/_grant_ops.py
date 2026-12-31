@@ -55,7 +55,14 @@ from ._use_policy import (
     policy_path,
 )
 
-CLIENT_OPS = ("request", "capabilities", "status", "read", "revoke") + USE_OPS
+CLIENT_OPS = (
+    "request",
+    "script.request",
+    "capabilities",
+    "status",
+    "read",
+    "revoke",
+) + USE_OPS
 ADMIN_OPS = ("put", "retire", "ssh.krl", "history")
 RETIRED_SUBDIR = ".retired"
 #: The last policy stored for each name; retire and cleanup leave it.
@@ -345,12 +352,15 @@ def dispatch(
     if op in ADMIN_OPS and not admin:
         engine.audit_refusal(op, caller, OPERATOR_ONLY)
         raise SecretError(f"{op}: {OPERATOR_ONLY}")
-    if op == "request":
+    if op in ("request", "script.request"):
+        if (op == "script.request") != (payload.get("script_sha") is not None):
+            raise SecretError("script requests require their own operation and digest")
         grant = engine.request(
             str(payload.get("name") or ""),
             str(payload.get("reason") or ""),
             payload.get("ttl"),
             caller,
+            script_sha=payload.get("script_sha"),
         )
         out["grant"] = grant.public(engine.clock())
     elif op == "capabilities":

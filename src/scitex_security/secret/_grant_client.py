@@ -35,6 +35,8 @@ _CLIENT_FIELDS = (
     "agent",
     "name",
     "reason",
+    "grant_id",
+    "script_sha",
     "ttl",
     "target",
     "all",
@@ -200,6 +202,7 @@ def relay(
     *,
     client: str,
     agent: Optional[str] = None,
+    reviewed_script: Optional[str] = None,
 ) -> None:
     """Carry ONE request from ``stdin`` to the keeper and write its answer.
 
@@ -221,12 +224,37 @@ def relay(
     if refusal is not None:
         raise refusal
     op = str(request.get("op") or "")
-    if op not in CLIENT_OPS:
+    if op not in CLIENT_OPS and op != "script.bound":
         raise SecretError(f"{op or '(nothing)'}: not available through the relay")
     clean = {k: request[k] for k in _CLIENT_FIELDS if k in request}
     clean.update(v=PROTOCOL_VERSION, client=client)
     if agent:
         clean["agent"] = check_agent(agent)
+        clean["fixed_agent"] = True  # never copied from the remote request
+    if op == "script.bound":
+        if set(request) - {
+            "v",
+            "op",
+            "name",
+            "agent",
+            "grant_id",
+            "reason",
+            "script_sha",
+        }:
+            raise SecretError("only the fixed RUN argument is allowed")
+        from ._grant_script import run_reviewed
+
+        if not agent or not reviewed_script:
+            raise SecretError("dedicated script relay required")
+        clean["op"] = "script.claim"
+
+        def claim():
+            raw = _exchange(socket_path, json.dumps(clean).encode(), 300.0)
+            return _decode(_bound_to(raw, client))
+
+        status = run_reviewed(reviewed_script, clean, claim)
+        stdout.write(json.dumps({"ok": True, "status": status}).encode() + b"\n")
+        return
     answer = _exchange(socket_path, json.dumps(clean).encode(), 300.0)
     answer = _bound_to(answer, client)
     stdout.write(answer + b"\n")
@@ -279,7 +307,9 @@ def relay_review(
         raise refusal
     op = str(request.get("op") or "")
     if op not in REVIEW_OPS:
-        raise SecretError(f"{op or '(nothing)'}: not available through the review relay")
+        raise SecretError(
+            f"{op or '(nothing)'}: not available through the review relay"
+        )
     if pending_only and op != "review.pending":
         raise SecretError(f"{op}: this login may only list pending requests")
     clean = {
