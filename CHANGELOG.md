@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The keeper's approval mail shows the question as a picture: one large sentence, three icons (who, which key, how
+  long) and how to answer. The complete plain text stays in the same mail; nothing is loaded from the network.
+
 ## [0.15.1] - 2026-12-31
 
 The first published version of 0.15; 0.15.0 was tagged but never uploaded. It holds everything listed under 0.15.0.

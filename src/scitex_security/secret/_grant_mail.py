@@ -87,6 +87,7 @@ from pathlib import Path
 from typing import List, Mapping, Optional
 
 from ._grant_channel import Ask, ChannelError, Reply
+from ._grant_mail_html import ICONS, compose_html
 from ._grant_mail_text import TEXT, compose, plain_text
 from ._grant_model import format_ttl
 
@@ -137,7 +138,9 @@ class MailChannel:
         # Notice mode: the mail links to the console page and answers by
         # mail are not read at all, so a mail reply can never approve.
         self.approve_url = str(options.get("approve_url") or "")
-        if self.approve_url and not re.fullmatch(r"https://[^\s<>\"']+", self.approve_url):
+        if self.approve_url and not re.fullmatch(
+            r"https://[^\s<>\"']+", self.approve_url
+        ):
             raise ChannelError("channel_options.approve_url: use an https:// URL")
         replies = options.get("mail_replies", not self.approve_url)
         if not isinstance(replies, bool):
@@ -229,7 +232,9 @@ class MailChannel:
             raise
         return client
 
-    def _send(self, subject: str, body: str, what: str, **thread: str) -> str:
+    def _send(
+        self, subject: str, body: str, what: str, html: str = "", **thread: str
+    ) -> str:
         message = EmailMessage()
         for header, value in thread.items():  # In_Reply_To, References
             if value:
@@ -247,6 +252,13 @@ class MailChannel:
         # Never raw 8-bit: Python picks it for short non-ASCII lines, and not
         # every server on the way has to accept it.
         message.set_content(body, cte="7bit" if body.isascii() else "base64")
+        if html:  # the same question as a picture; the text stays complete
+            message.add_alternative(html, subtype="html", cte="base64")
+            picture = message.get_payload()[1]
+            for name, png in ICONS.items():
+                picture.add_related(
+                    png, "image", "png", cid=f"<{name}>", disposition="inline"
+                )
         try:
             with self._smtp() as client:
                 refused = client.send_message(message)
@@ -263,11 +275,10 @@ class MailChannel:
     # ------------------------------------------------------------------- ask
     def ask(self, ask: Ask) -> str:
         """Mail the question; return its Message-ID (kept on the grant)."""
-        title, body = compose(
-            ask, self.language, self.approve_url, self.accepts_replies
-        )
+        how = (ask, self.language, self.approve_url, self.accepts_replies)
+        title, body = compose(*how)
         subject = self.subject.format(title=title, agent=ask.agent)
-        message_id = self._send(subject, body, "question")
+        message_id = self._send(subject, body, "question", compose_html(*how))
         # Recorded only after the server took it: the id is what makes a
         # later reply count.
         self._remember(message_id, ask.event_id)

@@ -48,6 +48,11 @@ ASK = Ask(
 )
 
 
+def words(message) -> str:
+    """The plain text of a mail the keeper sent."""
+    return message.get_body(("plain",)).get_content()
+
+
 class Mail:
     """A running pair of servers and a channel configured for them."""
 
@@ -117,8 +122,8 @@ def test_the_question_is_mailed_from_the_keeper_to_the_operator_only(mail):
         str(q["To"]),
         str(q["Subject"]),
         index,
-        'To approve, reply "OK ABCD-EFGH"' in q.get_content(),
-        'Agent\'s words: "rotate the dummy record"' in q.get_content(),
+        'To approve, reply "OK ABCD-EFGH"' in words(q),
+        'Agent\'s words: "rotate the dummy record"' in words(q),
         oct((mail.root / "mail-sent.json").stat().st_mode & 0o777),
     ) == (
         1,
@@ -144,10 +149,9 @@ def test_the_japanese_question_asks_for_the_authenticator_code(mail):
     # Assert
     assert (
         str(q["Subject"]),
-        "- だれに\n    agent-a (dummy-host)\n- どの鍵\n    tmp-token\n"
-        in q.get_content(),
-        "認証アプリの keeper 用の 6 桁だけを返信" in q.get_content(),
-        "（照合コード: ABCD-EFGH — 入力不要）" in q.get_content(),
+        "- だれに\n    agent-a (dummy-host)\n- どの鍵\n    tmp-token\n" in words(q),
+        "認証アプリの keeper 用の 6 桁だけを返信" in words(q),
+        "（照合コード: ABCD-EFGH — 入力不要）" in words(q),
     ) == (
         "[SciTeX][agent-a] NEEDS-YOU: 鍵の承認：agent-aへ30分（tmp-token）",
         True,
@@ -491,7 +495,7 @@ def test_the_keeper_asks_by_mail_and_releases_on_a_two_factor_reply(stored):
     # Arrange
     box, clock, engine = _two_factor_engine(stored, language="ja")
     engine.request("tmp-token", "rotate the dummy record", "30m", CALLER)
-    code = box.question().get_content().split("照合コード: ")[1][:9]
+    code = words(box.question()).split("照合コード: ")[1][:9]
     box.answer(f"「ＯＫ　{code}　{app_code(clock)}」")
     # Act
     (grant,) = engine.poll(force=True)
@@ -507,7 +511,7 @@ def test_a_forged_mail_with_the_right_code_and_a_forged_pass_approves_nothing(st
     # everything except the authenticator code.
     box, _clock, engine = _two_factor_engine(stored)
     engine.request("tmp-token", "rotate the dummy record", "30m", CALLER)
-    code = box.question().get_content().split("照合コード: ")[1][:9]
+    code = words(box.question()).split("照合コード: ")[1][:9]
     box.answer(f"OK {code}", auth="x; dkim=pass; dmarc=pass")
     box.answer("000000", auth="x; dkim=pass; dmarc=pass")
     # Act
