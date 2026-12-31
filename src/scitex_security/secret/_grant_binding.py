@@ -14,9 +14,8 @@ from ._use_http_check import check_request
 
 def reserved(name, settings=None):
     stem = name.removesuffix(".gpg")
-    return stem.startswith("bound-") or (
-        stem.startswith("github-admin")
-        and (settings is None or settings.enforce_github_admin)
+    return stem.startswith(("bound-", "github-admin")) and (
+        settings is None or settings.enforce_github_admin
     )
 
 

@@ -24,7 +24,7 @@ OWNER = Caller("alice", 10, 11, client="alpha-g1", fixed_agent=True)
 def setup_slot(ge, upstreams):
     ca, server, *_ = upstreams
     engine, channel, clock = keeper_engine(
-        ge, ca, allow=(NAME,), max_requests_per_hour=100
+        ge, ca, allow=(NAME,), max_requests_per_hour=100, enforce_github_admin=True
     )
     store(ge, engine, NAME, TOKEN, http_policy(server.port))
     return engine, channel, clock, server
@@ -236,6 +236,18 @@ def test_pending_and_approved_handover(ge, upstreams):  # noqa: F811
         send(engine, owner, approve(engine, channel, NAME, owner))
     # Assert
     assert len(server.seen()) == 6
+
+
+@pytest.mark.parametrize("stem", ["bound-x", "github-admin-x"])
+def test_disabled_binding_preserves_legacy_reads(ge, stem):  # noqa: F811
+    # Arrange
+    engine, channel, _ = keeper_engine(ge, allow=(stem,), enforce_github_admin=False)
+    ge.put(stem + ".gpg", TOKEN)
+    # Act
+    approve(engine, channel, stem, OWNER)
+    reusable = all(engine.read(stem, OWNER) == TOKEN for _ in range(2))
+    # Assert
+    assert reusable
 
 
 def test_reviewed_script_is_single_use(ge):  # noqa: F811

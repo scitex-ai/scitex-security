@@ -3,20 +3,38 @@
 Run `scripts/keeper-bound/run.sh` in the reviewed checkout as an unprivileged
 Linux user with the existing Python dependencies, pytest, GnuPG, OpenSSL
 and writable /dev/shm. One file exercises synthetic approvals, disposable
-keyrings, a private Unix socket and loopback HTTPS. Require four passing
-groups and no skips. This does not verify SSH isolation or live mail.
+keyrings, a private Unix socket and loopback HTTPS. Require six passing
+cases and no skips. This does not verify SSH isolation or live mail.
 
 ## Scope
 
-Compared with v1, this adds one reviewed Bash script and makes enforcement
-for all github-admin* names opt-in. The default is **off**. A legacy GitHub
-grant can still release the value while off, even if a binding is staged.
-The bound-* namespace remains reserved. When enforced, require exactly one
+The single switch `enforce_github_admin` covers both `github-admin*` and
+`bound-*`. The default is **off**. Both use legacy grant rules while off,
+including repeat reads where allowed, even if a binding is staged.
+When enforced, require exactly one
 of bound_http or bound_script per allowed stem. No assignment means denial.
 Raw reads, arbitrary commands and SSH certificates cannot use a bound grant.
 Never store the same credential under an unprotected alias.
 
 ## Script variant
+
+Each approval authorizes at most one start of the exact reviewed script.
+The script receives the credential in `GH_TOKEN` and its children inherit it
+unless the script removes it. Keeper cannot prevent the script from writing
+it out. An independent reviewer must read the entire script before approval
+and verify that it never prints, records or exports the credential to an
+unintended destination.
+
+### Before enabling script execution
+
+- [ ] Verify the relay UID and private socket are isolated from other agents.
+- [ ] Disable memory dumps for the relay, script and descendants.
+- [ ] Review and pin dependencies, including sourced files and child programs.
+- [ ] SAC compares all 64 SHA-256 digits of the reviewed file against the
+      deployed script, configured digest and request. The 12 digits in the
+      email are only a cross-check.
+
+### Configuration
 
 Use the installation steps below, replacing the HTTP policy and commands in
 steps 4 and 5 with the following. Do not enable on a shared relay. Set the
@@ -88,6 +106,7 @@ transport timeout. Never repeat an ambiguous outcome.
 
 ```yaml
 secret_grants:
+  enforce_github_admin: true
   bound_http:
     bound-example:
       uid: 1001
@@ -99,7 +118,7 @@ secret_grants:
       path: /zones/z1
 ```
 
-4. For GitHub HTTP bindings also set enforce_github_admin to true.
+4. Check that enabling the switch is authorized for both prefixes.
    Before allowing this name, verify its policy has release set to never,
    an approved HTTPS origin and base, only the intended method and path,
    status-only responses and no SSH section. Start the updated keeper with
