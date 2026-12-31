@@ -7,6 +7,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The keeper's approval mail shows the question as a picture: one large sentence, three icons with their
+  meaning in words (who, which key, for how long), the host right under the agent's name, and how to answer. The
+  complete plain text stays in the same mail; nothing is loaded from the network.
+- An HTML-only reply is read with a line break wherever the screen shows one, so `NO` directly before the quoted
+  mail is a refusal.
+
 ## [0.15.1] - 2026-12-31
 
 The first published version of 0.15; 0.15.0 was tagged but never uploaded. It holds everything listed under 0.15.0.

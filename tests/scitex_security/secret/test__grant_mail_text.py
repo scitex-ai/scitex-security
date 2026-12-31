@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from test__grant_mail import ASK, Mail
+from test__grant_mail import ASK, Mail, words
 
 from scitex_security.secret._grant_channel import Ask, ChannelError
 from scitex_security.secret._grant_mail_text import REASON_SHOWN, compose, shown_reason
@@ -72,9 +72,7 @@ def test_a_reason_cannot_add_a_line_to_the_mail(language, options):
     # Act
     body = compose(hostile, language, **options)[1]
     # Assert: only the line of the agent's own words differs.
-    changed = [
-        (a, b) for a, b in zip(plain.splitlines(), body.splitlines()) if a != b
-    ]
+    changed = [(a, b) for a, b in zip(plain.splitlines(), body.splitlines()) if a != b]
     assert (len(plain.splitlines()) == len(body.splitlines()), len(changed)) == (
         True,
         1,
@@ -84,9 +82,7 @@ def test_a_reason_cannot_add_a_line_to_the_mail(language, options):
 @pytest.mark.parametrize("language", ["ja", "en"])
 def test_the_page_is_the_only_link_in_the_mail(language):
     # Arrange
-    hostile = Ask(
-        **{**TWO_FACTOR.__dict__, "reason": HOSTILE, "agent": "evil.example"}
-    )
+    hostile = Ask(**{**TWO_FACTOR.__dict__, "reason": HOSTILE, "agent": "evil.example"})
     # Act
     body = compose(hostile, language, approve_url=URL, mail_replies=True)[1]
     # Assert
@@ -135,7 +131,8 @@ def test_the_mail_never_needs_an_eight_bit_server(mail, language):
     # Act
     channel.ask(TWO_FACTOR)
     # Assert
-    assert mail.question()["Content-Transfer-Encoding"] in ("7bit", "base64")
+    parts = [p for p in mail.question().walk() if not p.is_multipart()]
+    assert {p["Content-Transfer-Encoding"] for p in parts} <= {"7bit", "base64"}
 
 
 def test_the_japanese_mail_gives_the_keepers_facts_before_the_agents_words():
@@ -144,7 +141,9 @@ def test_the_japanese_mail_gives_the_keepers_facts_before_the_agents_words():
     # Act
     body = compose(ask, "ja", approve_url=URL, mail_replies=True)[1]
     # Assert
-    order = [body.index(w) for w in ("だれに", "どの鍵", "いつまで", "AI の説明", URL, "NO")]
+    order = [
+        body.index(w) for w in ("だれに", "どの鍵", "いつまで", "AI の説明", URL, "NO")
+    ]
     assert order == sorted(order)
 
 
@@ -167,7 +166,7 @@ def test_a_notice_channel_mails_the_link_and_never_reads_answers(mail):
     channel.check()  # logs in to SMTP only
     # Assert
     assert (
-        URL in mail.question().get_content(),
+        URL in words(mail.question()),
         replies,
         mail.post.imap_commands,
         channel.accepts_replies,
@@ -192,7 +191,7 @@ def test_the_mailed_notice_offers_the_reply_only_when_replies_are_read(mail):
     # Act
     channel.ask(TWO_FACTOR)
     # Assert
-    assert "reply with just the 6 digits" in mail.question().get_content()
+    assert "reply with just the 6 digits" in words(mail.question())
 
 
 @pytest.mark.parametrize(

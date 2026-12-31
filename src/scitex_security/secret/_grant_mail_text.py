@@ -110,7 +110,7 @@ _MARKS_PER_LETTER = 2
 #: Signs the keeper's own lines are built with never come from a requester.
 _OWN_SIGNS = str.maketrans(
     {
-        **dict.fromkeys("「」『』\"", "'"),
+        **dict.fromkeys('「」『』"', "'"),
         **dict.fromkeys("【〖", "["),
         **dict.fromkeys("】〗", "]"),
         **dict.fromkeys("・•·‧∙●■◆‣◦▪", "/"),
@@ -149,10 +149,33 @@ def shown_reason(reason: str, link: str = "(link removed)") -> str:
     return text if len(text) <= REASON_SHOWN else text[: REASON_SHOWN - 1] + "…"
 
 
-def _question_key(ask: Ask, fields: dict) -> str:
+def question_key(ask: Ask, fields: dict) -> str:
     if not fields["use"]:
         return "question"
     return "question_both" if getattr(ask, "releasable", True) else "question_use"
+
+
+def question_fields(ask: Ask, language: str) -> dict:
+    """The question's variable parts, as the text and the picture show them."""
+
+    def span(seconds: int) -> str:
+        text = format_ttl(seconds)
+        if language != "ja":
+            return text
+        return text[:-1] + {"s": "秒", "m": "分", "h": "時間"}[text[-1]]
+
+    return {
+        "name": ask.name[:-4] if ask.name.endswith(".gpg") else ask.name,
+        "agent": _no_host(ask.agent),  # a label the requester chose
+        "ttl": span(ask.ttl_s),
+        "code": show_code(ask.code),
+        "reason": shown_reason(
+            ask.reason, "（リンク省略）" if language == "ja" else "(link removed)"
+        ),
+        "host": ask.host,
+        "window": span(ask.answer_within_s),
+        "use": getattr(ask, "use", ""),
+    }
 
 
 def compose(
@@ -169,28 +192,10 @@ def compose(
     ``mail_replies`` as well, it also says that six digits by reply work: a
     mail that is read for answers must not tell him not to answer."""
     words = TEXT[language]
-
-    def span(seconds: int) -> str:
-        text = format_ttl(seconds)
-        if language != "ja":
-            return text
-        return text[:-1] + {"s": "秒", "m": "分", "h": "時間"}[text[-1]]
-
-    fields = {
-        "name": ask.name[:-4] if ask.name.endswith(".gpg") else ask.name,
-        "agent": _no_host(ask.agent),  # a label the requester chose
-        "ttl": span(ask.ttl_s),
-        "code": show_code(ask.code),
-        "reason": shown_reason(
-            ask.reason, "（リンク省略）" if language == "ja" else "(link removed)"
-        ),
-        "host": ask.host,
-        "window": span(ask.answer_within_s),
-        "use": getattr(ask, "use", ""),
-    }
+    fields = question_fields(ask, language)
     totp = "totp" in ask.factors
     head = [
-        words[_question_key(ask, fields)].format(**fields),
+        words[question_key(ask, fields)].format(**fields),
         *([words["use"].format(**fields)] if fields["use"] else []),
         words["reason"].format(**fields),
     ]
@@ -205,6 +210,14 @@ def compose(
     return words["title"].format(**fields), "\n".join(head + tail) + "\n"
 
 
+#: Where a new line starts on the screen. The opening tag counts too: some apps
+#: put the quoted mail right behind the answer (``NO<blockquote>``).
+_NEW_LINE = re.compile(
+    r"(?i)<br\b[^>]*>|</?(?:address|article|blockquote|body|center|div|dl|fieldset|"
+    r"footer|form|h[1-6]|header|hr|html|li|main|ol|p|pre|section|table|tr|ul)\b[^>]*>"
+)
+
+
 def plain_text(message) -> str:
     """The reply's text: its text/plain part, else its HTML without tags."""
     part = message.get_body(preferencelist=("plain", "html"))
@@ -216,11 +229,11 @@ def plain_text(message) -> str:
         return ""
     if part.get_content_type() == "text/html":
         text = re.sub(r"(?is)<(script|style).*?</\1>", "", text)
-        text = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr)>", "\n", text)
-        text = re.sub(r"<[^>]+>", "", text)
+        text = _NEW_LINE.sub("\n", text)
+        text = re.sub(r"<[^>]+>", "", text).lstrip()
     return text.replace("\r\n", "\n")
 
 
-__all__ = ["TEXT", "compose", "plain_text"]
+__all__ = ["TEXT", "compose", "plain_text", "question_fields", "question_key"]
 
 # EOF

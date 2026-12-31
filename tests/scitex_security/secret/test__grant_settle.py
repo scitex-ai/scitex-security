@@ -25,7 +25,7 @@ from _grant_fixtures import (  # noqa: F401
     stored,
 )
 from _grant_mail_servers import USER
-from test__grant_mail import OPERATOR, Mail
+from test__grant_mail import OPERATOR, Mail, words
 
 from scitex_security.secret._grant_channel import Ask, Reply
 from scitex_security.secret._grant_factor import parse_decision
@@ -337,7 +337,7 @@ def test_the_mailed_question_is_short_and_japanese_by_default(stored):
     q = box.question()
     box.post.stop()
     # Assert
-    assert (str(q["From"]), str(q["To"]), str(q["Subject"]), q.get_content()) == (
+    assert (str(q["From"]), str(q["To"]), str(q["Subject"]), words(q)) == (
         USER,
         OPERATOR,
         "[SciTeX keeper] 鍵の承認：agent-aへ30分（tmp-token）",
