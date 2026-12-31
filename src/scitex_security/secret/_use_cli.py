@@ -262,7 +262,13 @@ def fetch_krl_cmd(name, agent) -> None:
 @click.option("--reason", required=True)
 @click.option("--agent", default=None, help=_AGENT_HELP)
 def script_cmd(name, grant_id, script_sha, reason, agent):
-    """Start the reviewed script with RUN on its dedicated relay."""
+    """Start the reviewed script with RUN on its dedicated relay.
+
+    \b
+    Example:
+      $ scitex-security secret exec-script github-admin-example --grant-id ID \\
+          --script-sha DIGEST --reason "Run the reviewed change"
+    """
     from ._use_client import call
 
     try:

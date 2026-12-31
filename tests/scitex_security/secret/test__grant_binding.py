@@ -21,6 +21,17 @@ NAME = "bound-example"
 OWNER = Caller("alice", 10, 11, client="alpha-g1", fixed_agent=True)
 
 
+def refused(call, reason=""):
+    """The Keeper must say no, for this reason where one is given."""
+    with pytest.raises(SecretError, match=reason):
+        call()
+
+
+def stop(words):
+    """End the scenario here: a later step would only hide this one."""
+    pytest.fail(words)
+
+
 def setup_slot(ge, upstreams):
     ca, server, *_ = upstreams
     engine, channel, clock = keeper_engine(
@@ -78,24 +89,21 @@ def test_reassignment_blocks_use_and_revoke(ge, upstreams):  # noqa: F811
             previous = engine
             engine = assigned(engine, new, generation)
             fresh = approve(engine, channel, NAME, new)
-            with pytest.raises(SecretError):
-                previous.request(NAME, REASON, "5m", owner)
+            refused(lambda: previous.request(NAME, REASON, "5m", owner))
             for who, grant in ((owner, old), (new, old), (owner, fresh)):
                 if action == "use":
-                    with pytest.raises(SecretError):
-                        send(engine, who, grant)
+                    refused(lambda: send(engine, who, grant))
                 elif cancel(engine, who, grant.id):
-                    pytest.fail("cross-assignment cancellation")
+                    stop("cross-assignment cancellation")
             if action == "use":
                 if send(engine, new, fresh) != 200:
-                    pytest.fail("approved use refused")
+                    stop("approved use refused")
                 sent += 1
-                with pytest.raises(SecretError):
-                    send(engine, new, fresh)
+                refused(lambda: send(engine, new, fresh))
             elif len(cancel(engine, new, fresh.id)) != 1 or cancel(
                 engine, new, fresh.id
             ):
-                pytest.fail("cancellation was not single use")
+                stop("cancellation was not single use")
             owner = new
     # Assert
     assert len(server.seen()) == sent == 4
@@ -151,8 +159,7 @@ def test_bound_scope_rejects_changes(ge, upstreams):  # noqa: F811
     # Arrange
     engine, channel, _, server = setup_slot(ge, upstreams)
     owner = replace(OWNER, uid=os.getuid())
-    with pytest.raises(SecretError):
-        engine.request(NAME, REASON, "5m", owner)
+    refused(lambda: engine.request(NAME, REASON, "5m", owner))
     engine = assigned(engine, owner, 1)
     other = replace(owner, agent="other")
     for who in (
@@ -162,10 +169,8 @@ def test_bound_scope_rejects_changes(ge, upstreams):  # noqa: F811
         replace(owner, client=""),
         replace(owner, client="other-g1"),
     ):
-        with pytest.raises(SecretError):
-            engine.request(NAME, REASON, "5m", who)
-    with pytest.raises(SecretError):
-        engine.request(NAME, "another operation", "5m", owner)
+        refused(lambda: engine.request(NAME, REASON, "5m", who))
+    refused(lambda: engine.request(NAME, "another operation", "5m", owner))
     grant = approve(engine, channel, NAME, owner)
     # Act
     for change in (
@@ -177,26 +182,24 @@ def test_bound_scope_rejects_changes(ge, upstreams):  # noqa: F811
         dict(body_b64="YQ=="),
         dict(headers=[["Accept", "text/plain"]]),
     ):
-        with pytest.raises(SecretError):
-            send(engine, owner, grant, **change)
+        refused(lambda: send(engine, owner, grant, **change))
     for operation in ("read", "http.forward", "ssh.certify"):
-        with pytest.raises(SecretError):
-            op(engine, NAME, operation, owner, method="GET", path="/zones/z1")
-    with pytest.raises(SecretError):
-        op(engine, "bound-other", "http.bound", owner, grant_id=grant.id)
+        refused(
+            lambda: op(engine, NAME, operation, owner, method="GET", path="/zones/z1")
+        )
+    refused(lambda: op(engine, "bound-other", "http.bound", owner, grant_id=grant.id))
     if (
         engine.status(other)
         or cancel(engine, other, grant.id)
         or cancel(engine, owner, NAME)
     ):
-        pytest.fail("unauthorized status or broad cancellation")
+        stop("unauthorized status or broad cancellation")
     if via_relay(ge, engine, owner, grant, None).get("ok"):
-        pytest.fail("self-declared identity accepted")
+        stop("self-declared identity accepted")
     result = via_relay(ge, engine, owner, grant, owner.agent)
     if grant.id not in channel.asked[-1].use or result.get("status") != 200:
-        pytest.fail("operation or approval mismatch")
-    with pytest.raises(SecretError):
-        send(engine, owner, grant)
+        stop("operation or approval mismatch")
+    refused(lambda: send(engine, owner, grant))
     # Assert
     assert len(server.seen()) == 1
 
@@ -220,10 +223,9 @@ def test_pending_and_approved_handover(ge, upstreams):  # noqa: F811
         engine = assigned(base, owner, generation)
         engine.poll(force=True)
         if engine.status():
-            pytest.fail("retired grant still live")
+            stop("retired grant still live")
         fresh = approve(engine, channel, NAME, owner)
-        with pytest.raises(SecretError):
-            send(engine, owner, old)
+        refused(lambda: send(engine, owner, old))
         send(engine, owner, fresh)
     for approved in (False, True):
         old = engine.request(NAME, REASON, "1m", owner)
@@ -231,8 +233,7 @@ def test_pending_and_approved_handover(ge, upstreams):  # noqa: F811
             channel.approve(channel.asked[-1])
             engine.poll(force=True)
         clock.advance(60 if approved else engine.settings.approval_window_s + 600)
-        with pytest.raises(SecretError):
-            send(engine, owner, old)
+        refused(lambda: send(engine, owner, old))
         send(engine, owner, approve(engine, channel, NAME, owner))
     # Assert
     assert len(server.seen()) == 6
@@ -274,13 +275,11 @@ def test_reviewed_script_is_single_use(ge):  # noqa: F811
     ge.put(stem + ".gpg", TOKEN)
     legacy = approve(engine, channel, stem, owner)
     if engine.read(stem, owner) != TOKEN or engine.read(stem, owner) != TOKEN:
-        pytest.fail("default changed")
+        stop("default changed")
     settings = replace(engine.settings, enforce_github_admin=True)
     engine = type(engine)(settings, channel, clock)
-    with pytest.raises(SecretError):
-        engine.read(stem, owner)
-    with pytest.raises(SecretError):
-        engine.request(stem, REASON, "5m", owner)
+    refused(lambda: engine.read(stem, owner))
+    refused(lambda: engine.request(stem, REASON, "5m", owner))
     rule = dict(
         uid=owner.uid,
         client=owner.client,
@@ -313,42 +312,43 @@ def test_reviewed_script_is_single_use(ge):  # noqa: F811
         )
 
     # Act
-    with pytest.raises(SecretError):
-        engine.request(stem, REASON, "5m", owner, script_sha="0" * 64)
+    refused(lambda: engine.request(stem, REASON, "5m", owner, script_sha="0" * 64))
     fields = request()
     _, text = compose(channel.asked[-1], "ja")
     if script.name in text or not all(
         t in text for t in (owner.agent, REASON, digest[:12], "RUN", "5分")
     ):
-        pytest.fail("approval description mismatch")
-    with pytest.raises(SecretError):
-        engine.read(stem, owner)
-    with pytest.raises(SecretError):
-        exchange(ge, engine, owner, "other", fields, script)
-    with pytest.raises(SecretError):
-        exchange(
+        stop("approval description mismatch")
+    refused(lambda: engine.read(stem, owner))
+    refused(lambda: exchange(ge, engine, owner, "other", fields, script))
+    refused(
+        lambda: exchange(
             ge, engine, replace(owner, client="alpha-g0"), owner.agent, fields, script
         )
-    with pytest.raises(SecretError):
-        exchange(
+    )
+    refused(
+        lambda: exchange(
             ge, engine, owner, owner.agent, dict(fields, grant_id=legacy.id), script
         )
-    with pytest.raises(SecretError, match="digest mismatch"):
-        relay(
+    )
+    refused(
+        lambda: relay(
             "unused",
             io.BytesIO(json.dumps(fields).encode()),
             io.BytesIO(),
             client=owner.client,
             agent=owner.agent,
             reviewed_script=other,
-        )
+        ),
+        "digest mismatch",
+    )
     result = exchange(ge, engine, owner, owner.agent, fields, script, other)
     script.write_bytes(data)
-    with pytest.raises(SecretError, match="consumed"):
-        exchange(ge, engine, owner, owner.agent, fields, script)
+    refused(
+        lambda: exchange(ge, engine, owner, owner.agent, fields, script), "consumed"
+    )
     fields = request()
     clock.advance(301)
-    with pytest.raises(SecretError, match="expired"):
-        exchange(ge, engine, owner, owner.agent, fields, script)
+    refused(lambda: exchange(ge, engine, owner, owner.agent, fields, script), "expired")
     # Assert
     assert result == {"ok": True, "status": 23}
